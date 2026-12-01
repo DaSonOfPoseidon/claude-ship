@@ -37,9 +37,10 @@ hint() {
 	rc=$?
 	got=no
 	# jq 1.6 exits 0 with -e on empty input, so check there is output first.
-	# The GitHub hint points to orchestrate-plan.md (besides orchestrate.md), the local one to local-mode.md.
+	# The GitHub hint points to orchestrate.md and orchestrate-plan.md, the local one to local-mode.md and the sections of
+	# those two that it applies as written (a hint that names only local-mode.md left them unread).
 	if [ -s "$tmp/out" ]; then
-		if jq -e '.hookSpecificOutput.additionalContext | test("^Local orchestrated mode is on for ") and test("local-mode\\.md")' "$tmp/out" >/dev/null 2>&1; then
+		if jq -e '.hookSpecificOutput.additionalContext | test("^Local orchestrated mode is on for ") and test("local-mode\\.md") and test("orchestrate\\.md") and test("orchestrate-plan\\.md")' "$tmp/out" >/dev/null 2>&1; then
 			got=local
 		elif jq -e '.hookSpecificOutput.additionalContext | test("orchestrate\\.md") and test("orchestrate-plan\\.md")' "$tmp/out" >/dev/null 2>&1; then
 			got=yes

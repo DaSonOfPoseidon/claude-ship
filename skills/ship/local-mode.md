@@ -4,9 +4,9 @@ For a workspace that isn't a GitHub repo (a local project, a data archive) or th
 plan, `ship-explorer` explores (it needs no git), and Sonnet implements, one unit at a time. There is no PR, gate,
 Codex, merge, label, issue or `CLAUDE_*` variable, and no commit: the changes stay in the working tree for the
 user. A unit is done when its checks pass and, if the plan has a **Verify** field, the user has checked it by hand
-(claude-ship #82). Only what the table below names changes; `orchestrate.md › Who does what` (with its **Your own context**
-paragraph), the explore-then-split steps of Planning in `orchestrate-plan.md`, and `orchestrate.md › Stop and ask the user`
-apply as written.
+(claude-ship #82). Only what the table below names changes. Read these now, they apply as written: `orchestrate.md › Who does what` (with its
+**Your own context** paragraph), the explore-then-split steps of Planning in `orchestrate-plan.md`, and
+`orchestrate.md › Stop and ask the user`.
 
 | Topic | Local mode |
 |---|---|

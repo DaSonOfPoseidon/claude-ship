@@ -80,8 +80,8 @@ if scan "$top/AGENTS.md" local || scan "$top/CLAUDE.md" local; then
 	mkdir -p "$marks" 2>/dev/null && : >"$mark" 2>/dev/null
 	jq -nc --arg dir "$top" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: (
 		"Local orchestrated mode is on for " + $dir + " (## PR loop \u203a mode: local). If this prompt is an "
-		+ "objective to plan, read ~/.claude/skills/ship/local-mode.md now, explore with the "
-		+ "ship-explorer agent instead of Explore, and write the plan in its master-plan shape. Once the plan is "
+		+ "objective to plan, read ~/.claude/skills/ship/local-mode.md now, and the parts of orchestrate.md and orchestrate-plan.md "
+		+ "(same directory) that it names; explore with the ship-explorer agent instead of Explore, and write the plan in its master-plan shape. Once the plan is "
 		+ "approved, run the local loop it describes: one unit at a time, no commits, PRs, gate or Codex.")}}'
 	exit 0
 fi
