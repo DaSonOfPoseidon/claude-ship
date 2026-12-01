@@ -545,6 +545,22 @@ reads a command naming `~/.claude/hooks` with a `>` anywhere in it as a write.
   filed without its area and status labels never reaches the PR loop's queue (claude-ship #179). The status is
   the response's own status line (`gh api -i`), not a match on the error text, and a 200 counts only if `gh`
   exited 0 as well (a body cut short leaves the headers and part of the map).
+- **An unedited template copy goes to claude-ship.** The bootstrap copies `skills/ship/templates/codex-review.yml` to
+  `.github/workflows/codex-review.yml` verbatim, so a finding on that file, when the project's copy matches the
+  template byte for byte, is a bug in the template and not the project's. It is filed in claude-ship
+  (`DaSonOfPoseidon/claude-ship`, or `CLAUDE_SHIP_SLUG`) with the template's path in the title and for the label map,
+  no milestone, and a first body line `Filed from an unedited copy in <repo>.`. Only a public project's finding goes:
+  claude-ship's issues are public and a finding's text can quote the project, so a repo that `gh` says is private (or
+  can't say is public) files in the project as before, and then a record of that issue goes to claude-ship: the
+  template's path, a hidden `<!-- p3-private-ref: <sha256 of the normalized title> -->` marker and a count (`seen in N
+  private repos`), with no URL, repo name or finding text. A later finding with the same marker raises the count in the
+  open record's body instead of filing a second one. The project's issue URL is printed to the caller only. A record
+  that can't be filed or edited is a warning: the project's issue stands, its
+  URL is printed and the exit status is 0. The copy is the PR head's file on GitHub when the PR is given,
+  else `git show HEAD:<file>` in the cwd (the gate). An edited copy, any other file, claude-ship's own repo, or a read
+  that fails (the head, the file or the template) files in the project as before. The callers' dedupe reads the
+  project's issues, so before filing in claude-ship the script looks there for an open issue of the same finding
+  (`open_dup`, as the gate does) and prints that URL instead; an unreadable list files as usual.
 - **Never lost to its labels.** If filing fails, it retries without the milestone, then without labels.
 
 ## `hooks/p3-pending.sh`
