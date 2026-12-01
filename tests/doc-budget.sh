@@ -121,12 +121,13 @@ fi
 
 # --- 3. The clean-report shortcut -------------------------------------------------------------------------------------
 # Step 4 of the loop sends a `clean` report with green CI straight to step 6. A `background:` line that names ids is a stop
-# sign for any report, a clean one included (#308), so the shortcut must name it as an exception.
+# sign for any report, a clean one included (#308), as is a notice that it is "waiting on its own background work", so the
+# shortcut must name the stop sign as an exception.
 shortcut=$(awk '/^4\. \*\*Read its report/ { on = 1 } on && /^   \| / { exit } on { print }' "$root/skills/ship/orchestrate.md")
 case $shortcut in
-*"go to 6"*background*|*background*"go to 6"*) ;;
+*"go to 6"*"background-work stop sign"*|*"background-work stop sign"*"go to 6"*) ;;
 *)
-	echo "FAIL: skills/ship/orchestrate.md step 4: the \`clean\` shortcut to step 6 must exclude a \`background:\` line that names ids (#308)"
+	echo "FAIL: skills/ship/orchestrate.md step 4: the \`clean\` shortcut to step 6 must exclude the background-work stop sign (#308)"
 	fail=1
 	;;
 esac
