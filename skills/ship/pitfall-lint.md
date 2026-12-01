@@ -39,7 +39,7 @@ when the repo isn't opted in or the agent isn't installed. Follow it **without s
 2. Carry on. Don't wait for it, and don't let its branch into the task's PR: the rules ship as their own PR so the task's review
    stays about the task.
 3. After the current task (its PR is pushed and reviewed), when the author has reported with `check: pass` and a commit, ship its
-   branch as a PR of its own, through the ship skill's usual steps (`SKILL.md` steps 2 to 5: checks, push through the gate,
+   branch as a PR of its own, through `manual.md` (steps 2 to 5: checks, push through the gate,
    Codex rounds), run from the `worktree:` the author reports. The title is the author's commit subject, and the body names
    the entries (no `Fixes`). Its ledger lines don't depend on the entry's own PR merging first: a ledger line for a title that
    isn't in the default branch's `docs/pitfalls.md` yet is ignored until it is.
@@ -52,7 +52,7 @@ a `pitfalls:` line of its final report, and the orchestrator starts the author a
 
 ## Backfill
 
-For a repo whose entries have no ledger lines yet (the bootstrap offers it once, `SKILL.md` step 1). Only in a repo with
+For a repo whose entries have no ledger lines yet (`bootstrap.md` offers it once). Only in a repo with
 `CLAUDE_AUTONOMOUS` `true`, and elsewhere only when the user asks.
 
 1. List the queue from a checkout of the backfill branch, since `pending` reads the ledger of the checkout it is given and of
@@ -70,7 +70,7 @@ For a repo whose entries have no ledger lines yet (the bootstrap offers it once,
    `check: fail`, ends the backfill for you to look at; so does a title that is still pending after its batch.
 3. After each batch, run the queue again **in that author's worktree** (`pending <its worktree: path>`), before removing it:
    that is where its ledger lines are. Stop when it prints nothing; otherwise the next batch is the first 8 lines it prints.
-4. Ship `lint/pitfall-backfill` as **one PR**: `feat(lint): backfill lint rules from the existing pitfalls`, through the ship skill's
+4. Ship `lint/pitfall-backfill` as **one PR**: `feat(lint): backfill lint rules from the existing pitfalls`, through `manual.md`'s
    usual steps (in orchestrated mode, `unit-state.sh lint/pitfall-backfill` shows `state: local <n>`; hand the branch to a
    `ship-implementer` with "continue from `local <n>`", as `orchestrate.md` › A unit with no report says). Its Codex fixes may
    narrow or drop a rule.

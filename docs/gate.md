@@ -56,7 +56,7 @@ The gate runs only in GitHub repos whose variable `CLAUDE_AUTONOMOUS` is `true`:
 gh variable set CLAUDE_AUTONOMOUS --body true -R <owner/repo>
 ```
 
-It then needs the repo's rules in `AGENTS.md` › `## Code Review Rules` (the `ship` skill's bootstrap writes
+It then needs the repo's rules in `AGENTS.md` › `## Code Review Rules` (`bootstrap.md` of the `ship` skill writes
 them). Codex reads the same section, so both reviewers judge by the same rules and the same P0–P3 scale.
 
 The reviewer's own sessions load the hooks too; `REVIEW_GATE_INNER=1` makes the gate exit at once there, so it
@@ -684,7 +684,7 @@ Choices are the user's (2026-10-19). Usage is a Claude Pro plan, so no reviewer 
     through `review-lib.sh`), and files the rest with `p3-issue.sh <owner/repo> <payload> <pr>`, so the milestone comes from
     the PR. Each is removed from the pending file when filed, dropped or skipped; a failed filing stays, with exit status 1,
     and a rerun files only what is left. With nothing pending it prints nothing and asks GitHub nothing. Callers: the ship
-    skill's step 5, the orchestrator before it merges (or when it reports a unit ready), and `worktree-sweep.sh` before it
+    `manual.md` step 5, the orchestrator before it merges (or when it reports a unit ready), and `worktree-sweep.sh` before it
     deletes a merged branch (a PR merged by hand), which keeps the branch when the filing fails. A PR closed without a merge
     keeps its pending file; nothing files it.
   - **The reviewer's prompt** has a section "Already pending for this branch; don't report these again unless the diff

@@ -83,17 +83,17 @@ twice), the branch's pending P3s and the branch diff.
 | Backfill of existing entries | Ask: the bootstrap offers it once | 8 titles per author |
 | `pitfall-lint.sh pending` | Ask | CLI |
 
-### F. The `ship` skill (`skills/claude-ship/SKILL.md` and, in `skills/ship/`, its scripts)
+### F. The `ship` skill (`skills/claude-ship/SKILL.md`, a short router, and in `skills/ship/` its `bootstrap.md` and `manual.md` steps and its scripts)
 
 | Feature | Trigger | Scope |
 |---|---|---|
-| The skill's description in the session's skill list | Auto | Listed as `claude-ship`: Claude Code skips a user skill whose directory is named `ship` (it reserves the name for a bundled command), so only `SKILL.md` is deployed apart, to `~/.claude/skills/claude-ship/` ([#350](https://github.com/DaSonOfPoseidon/claude-ship/issues/350)). Everything else stays in `~/.claude/skills/ship/`. Prose here still says "the ship skill" |
+| The skill's description in the session's skill list | Auto | Listed as `claude-ship`: Claude Code skips a user skill whose directory is named `ship` (it reserves the name for a bundled command), so only `SKILL.md` is deployed apart, to `~/.claude/skills/claude-ship/` ([#350](https://github.com/DaSonOfPoseidon/claude-ship/issues/350)). Everything else stays in `~/.claude/skills/ship/`. `SKILL.md` only routes to `bootstrap.md`, `manual.md` and `orchestrate.md`, which Claude reads when the task needs them, so a session loads little at the start ([#364](https://github.com/DaSonOfPoseidon/claude-ship/issues/364); `tests/doc-budget.sh` keeps the sizes down). Prose here still says "the ship skill" |
 | Step 0: check `CLAUDE_AUTONOMOUS` once per session | Auto, when committing or pushing in a GitHub repo | Driven by the skill and that `CLAUDE.md` |
 | Commit on its own, then review, push, `@codex review` and triage, at most 3 rounds | Opt-in: `CLAUDE_AUTONOMOUS` `true` | Otherwise Claude asks before committing |
-| Codex triage by the outcome table (SKILL.md › Triage): rounds 1–2 fix P0–P2; a P3 is fixed only when the same round fixes a P0–P2, else kept pending until the PR is done (as the gate's are, SKILL.md step 2); round 3 files P2/P3 and asks about P0/P1 | Opt-in, every Codex round | Codex's findings only. The rule lives in the skill, so every opted-in repo gets it |
+| Codex triage by the outcome table (`manual.md` › Triage): rounds 1–2 fix P0–P2; a P3 is fixed only when the same round fixes a P0–P2, else kept pending until the PR is done (as the gate's are, `manual.md` step 2); round 3 files P2/P3 and asks about P0/P1 | Opt-in, every Codex round | Codex's findings only. The rule lives in the skill, so every opted-in repo gets it |
 | The pending P3s (the gate's, and Codex's of rounds 1–2): `p3-pending.sh list` before each commit for the PR (fix the relevant, easy ones in it, never a commit just for them); `p3-pending.sh file <pr>` when the PR is done (step 5), files the rest as issues | Opt-in, every PR | The orchestrator, `worktree-sweep.sh` and the implementer follow the same rule |
 | A finding judged not valid: reply and add a `docs/false-positives.md` entry; a new bug class: a `docs/pitfalls.md` entry | Opt-in, every round | |
-| Bootstrap (`chore/review-setup`: `AGENTS.md` rules, workflow caller, pitfalls and false-positives files, `review:p3` label) | Opt-in: runs by itself when `AGENTS.md` lacks Code Review Rules | |
+| Bootstrap (`bootstrap.md`, branch `chore/review-setup`: `AGENTS.md` rules, workflow caller, pitfalls and false-positives files, `review:p3` label) | Opt-in: runs by itself when `AGENTS.md` lacks Code Review Rules | |
 | Branch protection requiring `codex-review` | Ask: Claude asks after the bootstrap merges | |
 | Codex round 4 and later | User-only: `! ~/.claude/skills/ship/codex-allow.sh <pr> <owner/repo>` | |
 | Waive a gate finding | User-only: the gate's `--waive` option, run with `!` (Waivers, `docs/gate.md`) | |
@@ -135,7 +135,7 @@ twice), the branch's pending P3s and the branch diff.
 | After each Write, Edit and MultiEdit | `lint.sh hook` | Lint hits (block feedback or context) |
 | After an edit that adds a pitfall entry | `pitfall-lint.sh hook` | A request to start `ship-lint-author` |
 | A refused commit or push | `git-hook.sh`, in the Bash result | `claude-ship: commit refused: …` or the push refusal |
-| On demand | Skill files Claude reads | `SKILL.md`, `orchestrate.md`, `filing.md`, `pitfall-lint.md` |
+| On demand | Skill files Claude reads | `SKILL.md`, `bootstrap.md`, `manual.md`, `orchestrate.md`, `filing.md`, `pitfall-lint.md` |
 
 Some work runs in separate processes that add nothing to Claude's context: the gate's headless `claude -p` reviewer sessions,
 the git hook processes, GitHub Actions and the subagents. Every reviewer run is logged in `~/.claude/state/review-costs.jsonl`.
@@ -149,7 +149,7 @@ In order; each step needs the one before it.
    the `--no-verify` and `core.hooksPath` slips.
 2. **Opt a repo in.** `! gh variable set CLAUDE_AUTONOMOUS --body true -R <owner/repo>` (Per-repo opt-in, below). From then on
    pushes in that repo are reviewed and Claude commits on its own.
-3. **Bootstrap.** While `AGENTS.md` has no `## Code Review Rules`, the gate blocks pushes there; the `ship` skill's bootstrap
+3. **Bootstrap.** While `AGENTS.md` has no `## Code Review Rules`, the gate blocks pushes there; the `ship` skill's `bootstrap.md`
    opens a `chore/review-setup` PR with them, the workflow caller and the pitfalls files. Merge that PR before step 4.
 4. **Branch protection.** Once the bootstrap PR has merged, require the `codex-review` status on the default branch, so a
    merge waits for Codex. Not earlier: Codex reports a clean review by editing a comment, which runs the default branch's
@@ -169,7 +169,7 @@ In order; each step needs the one before it.
   branch (`hooks/p3-pending.sh`) and filed as issues when the PR is done. Docs-only changes get a Haiku claims check. Prompts are the `hooks/review-*.md` files, built by `hooks/review-lib.sh`. A change to a prompt, model or flag comes with a
   before/after `tests/evals/run.sh` result (seeded-bug cases; it costs tokens, so it runs by hand, not in CI;
   [`docs/gate.md`](docs/gate.md#changing-prompts-or-models)).
-- `skills/claude-ship/SKILL.md` and `skills/ship/`: the `ship` skill, listed as `claude-ship` (bootstrap a repo, request Codex reviews, triage by the outcome table,
+- `skills/claude-ship/SKILL.md` and `skills/ship/`: the `ship` skill, listed as `claude-ship` (`SKILL.md` routes to `bootstrap.md`, `manual.md` and `orchestrate.md`: bootstrap a repo, request Codex reviews, triage by the outcome table,
   at most 3 rounds), its helper scripts, and the templates a bootstrap copies into a repo.
 - `skills/ship/filing.md`: when a session files an issue unasked (a bug in claude-ship's tooling, an agent that didn't
   follow its instructions, a bug in the project outside the task), how, and where. Installed with the skill, so any
@@ -281,8 +281,8 @@ gh variable set CLAUDE_ORCHESTRATE --body true -R <owner/repo>                  
 
 The gate's confirmed P3s, and Codex's P3s of review rounds 1 and 2 that no commit fixes, are not filed while the PR is open, since
 its code isn't live: `hooks/p3-pending.sh` keeps them pending for the branch (in `.git/review-gate/p3-pending/`), Claude fixes the relevant, easy ones in a commit it makes for the PR anyway
-(the skill's step 2, the implementer's rule: never a commit just for them), and `p3-pending.sh file <pr>` files what is left
-when the PR is done: the skill's step 5, the orchestrator before it merges, or `worktree-sweep.sh` for a branch merged by
+(`manual.md` step 2, the implementer's rule: never a commit just for them), and `p3-pending.sh file <pr>` files what is left
+when the PR is done: `manual.md` step 5, the orchestrator before it merges, or `worktree-sweep.sh` for a branch merged by
 hand. A P3 whose code a later commit changed is dropped, and one that is already an issue is skipped. A detached HEAD has no
 branch to keep a P3 for, and a push to the default branch has no PR to wait for, so their P3s are filed at once.
 
@@ -581,7 +581,7 @@ answer. It proves each rule with `lint.sh check --only <id>` (3 attempts, then t
 commit and does not push. The session ships that branch as its own PR after its current task (an orchestrated
 `ship-implementer` doesn't start the agent: it reports the titles on a `pitfalls:` line and the orchestrator does). A
 **backfill** runs the agent over `pitfall-lint.sh pending` 8 titles at a time, one author after the other on
-`lint/pitfall-backfill`, and ships that branch as one PR; the ship skill's bootstrap offers it once for a repo that already has
+`lint/pitfall-backfill`, and ships that branch as one PR; `bootstrap.md` offers it once for a repo that already has
 entries, and it runs only in an opted-in repo or when the user asks.
 
 ## Costs
