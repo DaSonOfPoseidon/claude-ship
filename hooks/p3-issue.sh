@@ -26,13 +26,20 @@ file=$(jq -er .file "$2") && title=$(jq -er .title "$2") && body=$(jq -er .body 
 }
 
 # An unedited copy of a file that claude-ship's bootstrap copies verbatim (the table below: the project's path, then the
-# template's) is a bug in the template, so its finding goes to claude-ship, not the project (claude-ship's own repo, or
-# CLAUDE_SHIP_SLUG). The copy is the PR head's on GitHub with a PR, else the cwd's HEAD (the gate), and counts only if it
-# matches the template byte for byte; the template is read from the install or the repo (hooks/ and skills/ sit side by
-# side in both). Anything else, a failed read included, files in the project as before. The routed issue is public: it
-# names the source repo only when gh says it isn't private, takes the template's path (and so its labels), and has no
-# milestone, since the project's means nothing in claude-ship.
-retargeted=
+# template's) is a bug in the template (claude-ship's own repo, or CLAUDE_SHIP_SLUG), not the project's. The copy is the PR
+# head's on GitHub with a PR, else the cwd's HEAD (the gate), and counts only if it matches the template byte for byte; the
+# template is read from the install or the repo (hooks/ and skills/ sit side by side in both). Anything else, a failed
+# read included, files in the project as before. What happens to a match depends on the project's repo, because
+# claude-ship's issues are public and a finding's title and body come from a reviewer, so they can quote the project:
+# - A public repo's finding is filed in claude-ship, under the template's path (and so its labels), with no milestone
+#   (the project's means nothing there), unless claude-ship has an open issue for the same finding already: the callers'
+#   dedupe reads only the project's issues, so a fresh clone of the project would otherwise file it anew.
+# - A private repo's, or one gh can't say is public, is filed in the project exactly as before, and then a record of it
+#   goes to claude-ship (ref_record): the template's path, a hidden marker with the hash of the finding's title and the
+#   count of private repos that have seen it, and no URL, repo name or finding text. One record per finding: a later one
+#   raises the count.
+nomilestone=${P3_ISSUE_NO_MILESTONE:+1}
+private_ref=
 tpl=
 case $file in
 .github/workflows/codex-review.yml) tpl=skills/ship/templates/codex-review.yml ;;
@@ -57,20 +64,85 @@ unedited() {
 	return "$same"
 }
 
-if [ -n "$tpl" ] && [ "$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$ship" | tr '[:upper:]' '[:lower:]')" ] && unedited; then
-	# Named only when gh says it is public: a failed lookup must not leak a private repo's name.
-	where="a private repo"
-	[ "$(gh repo view "$slug" --json isPrivate --jq .isPrivate 2>/dev/null)" = false ] && where=$slug
-	case $title in
-	"$file"*) title=$tpl${title#"$file"} ;;
+# open_issue_of <owner/repo> <title> [<marker>]: prints the URL of an open issue of the user's own in the repo that is the
+# same finding (the gate's dedupe: review-lib.sh's read_open_p3s and open_dup), or, with a marker, whose body has it (then
+# the issue's URL, a tab and its body as a JSON string). It prints nothing when there is none or the list can't be read. In a subshell, so that the library stays out of this script.
+open_issue_of() (
+	lib=$(dirname "$0")/review-lib.sh
+	[ -r "$lib" ] || exit 0
+	# shellcheck source=review-lib.sh
+	. "$lib"
+	# read_open_p3s replaces it with the repo's list, and leaves it empty when the read fails.
+	open_issues='[]'
+	read_open_p3s "$1" || exit 0
+	if [ -n "${3:-}" ]; then
+		printf '%s' "$open_issues" | jq -r --arg m "$3" '[.[] | select((.body // "") | contains($m))][0] | select(. != null) | "\(.url)\t\(.body | tojson)"'
+	else
+		open_dup "$2" "-"
+	fi
+)
+
+# ref_record <URL of the project's issue>: puts the record of that issue in claude-ship (see above). The record is public,
+# so it names no repo and has no URL: the template's path, the marker and the count of private repos that have seen the
+# finding, which a later one raises (the project's URL is printed to the caller only). It only warns when a step fails:
+# the project's issue exists, so the script still succeeds, and a rerun must not file that twice.
+ref_record() {
+	rr_norm=$(printf '%s' "$title" | tr '[:upper:]' '[:lower:]' | tr -s '[:space:]' ' ')
+	rr_hash=$(printf '%s' "$rr_norm" | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null; } | cut -d' ' -f1)
+	case $rr_hash in
+	'' | *[!0-9a-f]*)
+		echo "p3-issue: no sha256 tool, so $1 has no record in $ship" >&2
+		return 0
+		;;
 	esac
-	body="Filed from an unedited copy in $where.
+	rr_marker="<!-- p3-private-ref: $rr_hash -->"
+	rr_tab=$(printf '\t')
+	if rr_hit=$(open_issue_of "$ship" '' "$rr_marker") && [ -n "$rr_hit" ]; then
+		rr_url=${rr_hit%%"$rr_tab"*}
+		rr_old=$(printf '%s' "${rr_hit#*"$rr_tab"}" | jq -r . 2>/dev/null | sed -n 's/^.*seen in \([0-9][0-9]*\) private repos.*$/\1/p' | sed 1q)
+		rr_new=$((${rr_old:-1} + 1))
+		gh issue edit "$rr_url" -R "$ship" --body "$(ref_text "$rr_new")
+
+$rr_marker" >/dev/null 2>&1 ||
+			echo "p3-issue: couldn't update $rr_url; $1 is not counted in $ship" >&2
+		return 0
+	fi
+	rr_json=$(mktemp "${TMPDIR:-/tmp}/p3-issue.XXXXXX") || return 0
+	jq -n --arg f "$tpl" --arg b "$(ref_text 1)
+
+$rr_marker" \
+		'{file: $f, title: "\($f): P3 found on a private repo'"'"'s unedited copy", body: $b}' >"$rr_json"
+	# The record's own filing: the template's labels, and no milestone.
+	if ! P3_ISSUE_NO_MILESTONE=1 sh "$0" "$ship" "$rr_json" >/dev/null 2>"$rr_json.err"; then
+		echo "p3-issue: couldn't file the record of $1 in $ship: $(tr '\n' ' ' <"$rr_json.err")" >&2
+	fi
+	rm -f "$rr_json" "$rr_json.err"
+	return 0
+}
+# ref_text <count>: the record's first line.
+ref_text() {
+	printf 'A P3 review finding on an unedited copy of this template, seen in %s private repos. The finding stays in them.' "$1"
+}
+
+if [ -n "$tpl" ] && [ "$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$ship" | tr '[:upper:]' '[:lower:]')" ] && unedited; then
+	if [ "$(gh repo view "$slug" --json isPrivate --jq .isPrivate 2>/dev/null)" = false ]; then
+		case $title in
+		"$file"*) title=$tpl${title#"$file"} ;;
+		esac
+		if dup=$(open_issue_of "$ship" "$title") && [ -n "$dup" ]; then
+			printf '%s\n' "$dup"
+			exit 0
+		fi
+		body="Filed from an unedited copy in $slug.
 
 $body"
-	slug=$ship
-	file=$tpl
-	pr=
-	retargeted=1
+		slug=$ship
+		file=$tpl
+		pr=
+		nomilestone=1
+	else
+		private_ref=1
+	fi
 fi
 
 var() {
@@ -80,7 +152,7 @@ var() {
 # The default branch's remote ref, as GitHub names the branch, fetched; empty if either fails. Only the milestone's
 # commit range uses it.
 base=
-if [ -z "$retargeted" ] && main=$(gh repo view "$slug" --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null) &&
+if [ -z "$nomilestone" ] && main=$(gh repo view "$slug" --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null) &&
 	git check-ref-format "refs/heads/$main" && git fetch -q origin "+refs/heads/$main:refs/remotes/origin/$main" 2>/dev/null; then
 	base=refs/remotes/origin/$main
 fi
@@ -191,7 +263,7 @@ fixed_milestone() {
 }
 
 milestone=
-if [ -z "$retargeted" ] && [ "$(var CLAUDE_P3_MILESTONE)" = auto ]; then
+if [ -z "$nomilestone" ] && [ "$(var CLAUDE_P3_MILESTONE)" = auto ]; then
 	if [ -n "$pr" ]; then
 		# From GitHub only: the cwd's branch and commits can be any checkout's. A failed lookup is no milestone, as
 		# for the branch's (the issue is still filed).
@@ -232,23 +304,21 @@ EOF
 	gh "$@"
 }
 
-if [ -n "$milestone" ]; then
-	url=$(create 1 1 2>&1) && {
-		printf '%s\n' "$url"
-		exit 0
-	}
-	echo "p3-issue: couldn't file with milestone \"$milestone\" ($url); retrying without it" >&2
-fi
-url=$(create '' 1 2>&1) && {
+# succeed: prints the filed issue's URL ($url) and ends, after the record of a private repo's issue is in claude-ship.
+succeed() {
 	printf '%s\n' "$url"
+	[ -z "$private_ref" ] || ref_record "$(printf '%s\n' "$url" | tail -n 1)"
 	exit 0
 }
+
+if [ -n "$milestone" ]; then
+	url=$(create 1 1 2>&1) && succeed
+	echo "p3-issue: couldn't file with milestone \"$milestone\" ($url); retrying without it" >&2
+fi
+url=$(create '' 1 2>&1) && succeed
 if [ -n "$labels" ]; then
 	echo "p3-issue: couldn't file with labels $(printf '%s' "$labels" | tr '\n' ',') ($url); retrying without them" >&2
-	url=$(create '' '' 2>&1) && {
-		printf '%s\n' "$url"
-		exit 0
-	}
+	url=$(create '' '' 2>&1) && succeed
 fi
 printf '%s\n' "$url"
 exit 1

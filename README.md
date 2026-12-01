@@ -306,7 +306,8 @@ for priority and status), because the PR loop only picks up labeled issues. With
 issue goes in the milestone of the branch's open PR, else of the one milestone its commits' `fixes #N` issues
 share, else none. A P3 on `.github/workflows/codex-review.yml`, when the copy is byte-identical to claude-ship's template
 (`skills/ship/templates/codex-review.yml`), is a bug in the template: it is filed in claude-ship instead, with no
-milestone and without naming a private repo (`docs/scripts.md` › `hooks/p3-issue.sh`).
+milestone, for a public repo only. A private repo's finding stays in its repo, and claude-ship gets a record with the
+template's path and a count of private repos, with no repo name, URL or finding text (`docs/scripts.md` › `hooks/p3-issue.sh`).
 
 The repo then needs `AGENTS.md` › `## Code Review Rules` (the skill's bootstrap writes it). Codex reads the
 same section. An optional `### Path rules` subsection of it gives per-path instructions in a fenced block, one
