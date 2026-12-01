@@ -48,7 +48,7 @@ when the repo isn't opted in or the agent isn't installed. Follow it **without s
 
 In orchestrated mode a `ship-implementer` doesn't start an author: when the hook advises it, the implementer puts the titles on
 a `pitfalls:` line of its final report, and the orchestrator starts the author and queues its branch
-(`orchestrate.md` step 4).
+(`orchestrate-report.md › Pitfalls`).
 
 ## Backfill
 
@@ -65,14 +65,14 @@ For a repo whose entries have no ledger lines yet (`bootstrap.md` offers it once
 2. Run authors **one at a time**, 8 titles each (the next 8 lines of the queue), all with `branch: lint/pitfall-backfill`
    and `source: <toplevel>/docs/pitfalls.md`. They share a branch, and a branch can be checked out in one worktree only: after a
    finished author (step 3), remove its worktree (`git worktree list`, then `git worktree remove <path>`, never
-   `--force`; `orchestrate.md` › Replacing an implementer, step 2) before the next one starts. If git refuses because the
+   `--force`; `orchestrate-recovery.md` › Replacing an implementer, step 2) before the next one starts. If git refuses because the
    worktree holds modified or untracked files, stop and ask: that is unfinished work. An author that stops, or reports
    `check: fail`, ends the backfill for you to look at; so does a title that is still pending after its batch.
 3. After each batch, run the queue again **in that author's worktree** (`pending <its worktree: path>`), before removing it:
    that is where its ledger lines are. Stop when it prints nothing; otherwise the next batch is the first 8 lines it prints.
 4. Ship `lint/pitfall-backfill` as **one PR**: `feat(lint): backfill lint rules from the existing pitfalls`, through `manual.md`'s
    usual steps (in orchestrated mode, `unit-state.sh lint/pitfall-backfill` shows `state: local <n>`; hand the branch to a
-   `ship-implementer` with "continue from `local <n>`", as `orchestrate.md` › A unit with no report says). Its Codex fixes may
+   `ship-implementer` with "continue from `local <n>`", as `orchestrate-recovery.md` › A unit with no report says). Its Codex fixes may
    narrow or drop a rule.
 5. Never suppress a rule that hits the repo's own correct code: drop it (a `none` ledger line). If a batch wants an `error`-level
    rule, stop and ask the user.

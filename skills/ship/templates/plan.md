@@ -2,7 +2,7 @@
 
 <!-- One PR's plan, for the ship-implementer agent. In a master plan, each unit is a `## Unit <n>` section
      with these fields. Write facts from the explorer's report, not guesses.
-     In local mode (orchestrate.md > Local mode) there is no branch, PR or commit: leave out Branch, PR title and
+     In local mode (local-mode.md) there is no branch, PR or commit: leave out Branch, PR title and
      the Commits section, and add Verify if the user must check the result by hand. -->
 
 - **Issue(s):** #N (or "none: from the objective")

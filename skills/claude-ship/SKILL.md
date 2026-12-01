@@ -18,7 +18,7 @@ extra turn), and only the one your task needs.
 
 **Local loop first:** a workspace without git or GitHub has no repo variable. When the hook says local mode is on
 (`- mode: local` in `## PR loop` of the workspace's `AGENTS.md` or `CLAUDE.md`), or the user asks for "the local loop",
-skip this step and read `orchestrate.md` › Local mode (see the table below).
+skip this step and read `local-mode.md` (see the table below).
 
 Otherwise `gh variable get CLAUDE_AUTONOMOUS` (once per session):
 - **Missing or not `true`:** don't commit or push without asking the user. Mention that they can opt in
@@ -33,7 +33,7 @@ Otherwise `gh variable get CLAUDE_AUTONOMOUS` (once per session):
 | AGENTS.md has no `## Code Review Rules` (bootstrap the repo, once) | `bootstrap.md` |
 | Ship one PR in your own context (checks, push, Codex round, triage, done) | `manual.md` |
 | The PR loop: the `orchestrate-hint.sh` hook says orchestrated mode is on (plan mode, repo variable `CLAUDE_ORCHESTRATE` is `true`), or the user asks for it. A repo with no `## PR loop` section runs on defaults, which you tell the user once (`orchestrate.md` › Repo settings) | `orchestrate.md` |
-| The local loop (a workspace without git or GitHub), when step 0's local-loop condition holds. It needs no opt-in | `orchestrate.md` › Local mode |
+| The local loop (a workspace without git or GitHub), when step 0's local-loop condition holds. It needs no opt-in | `local-mode.md` |
 
 The PR loop runs `manual.md`'s steps one PR at a time, with agents exploring and implementing. Without it,
 `manual.md` is the whole process.

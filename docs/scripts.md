@@ -190,7 +190,7 @@ if any check is pending, and `no failed checks` when none failed (also when the 
 Tells the orchestrator where a planned unit stands when its implementer ended without a report (an error, a
 usage-limit stop, a killed session) or after `/clear` (#120). Resuming used to cover only in-flight PRs, so a unit
 with commits but no PR was lost. `unit-state.sh <branch> [owner/repo]` prints one `state:` line, then detail lines;
-`orchestrate.md` › **A unit with no report** maps each state to an action, and that table is the only place the
+`orchestrate-recovery.md` › **A unit with no report** maps each state to an action, and that table is the only place the
 actions are written.
 
 | State | When |
@@ -385,7 +385,7 @@ of the status script ends the wait with its error.
 ## `skills/ship/agent-context.sh`
 
 `agent-context.sh <marker>` prints how large a running subagent's context is, so the `ship-implementer` can hand a
-long fix round to a fresh one (#246; `agents/ship-implementer.md` › Handoff check, `orchestrate.md` step 4). A
+long fix round to a fresh one (#246; `agents/ship-implementer.md` › Handoff check, `orchestrate-report.md › Handoff`). A
 subagent doesn't know its own transcript, so it first writes a marker (`implementer-` and twelve hex digits) into a
 Bash command. The digits come from `/dev/urandom` (`od -An -N6 -tx1`), not from the model's own pick: nine implementers
 picked the same one and the check then exited 1 (#271). Claude Code keeps the command's transcript in
@@ -694,7 +694,7 @@ branch with its base ref, and `toplevel`.
   agent edits only `.github/claude-ship/lint` and `.github/claude-ship/lint-tests`.
 - **Who starts it.** The session that got the hook's advice, in the background, and ships the branch after its task; an
   orchestrated `ship-implementer` reports a `pitfalls:` line instead and the orchestrator starts the author and queues its
-  branch as a trivial unit (`orchestrate.md` step 4). The backfill (`pitfall-lint.md`) runs authors one after the other, 8
+  branch as a trivial unit (`orchestrate-report.md › Pitfalls`). The backfill (`pitfall-lint.md`) runs authors one after the other, 8
   titles each, on `lint/pitfall-backfill`, until `pitfall-lint.sh pending` prints nothing.
 
 ## `hooks/explorer-bash.sh`

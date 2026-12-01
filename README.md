@@ -106,7 +106,7 @@ twice), the branch's pending P3s and the branch diff.
 
 | Feature | Trigger | What enters Claude's context |
 |---|---|---|
-| `UserPromptSubmit` hint in plan mode | Opt-in: `CLAUDE_AUTONOMOUS` **and** `CLAUDE_ORCHESTRATE` both `true`, plus the hint hook registered in `settings.json` (it is not in the drop-in) | "Orchestrated mode is on… read `orchestrate.md`…", once per session and repo; with no `## PR loop` section in `AGENTS.md`, also a note that the defaults apply |
+| `UserPromptSubmit` hint in plan mode | Opt-in: `CLAUDE_AUTONOMOUS` **and** `CLAUDE_ORCHESTRATE` both `true`, plus the hint hook registered in `settings.json` (it is not in the drop-in) | "Orchestrated mode is on… read `orchestrate.md` and `orchestrate-plan.md`…", once per session and repo; with no `## PR loop` section in `AGENTS.md`, also a note that the defaults apply |
 | The PR loop without `CLAUDE_ORCHESTRATE` | Ask: "the PR loop", "work the ready issues one PR at a time" | |
 | Resume after `/clear` | Ask: "continue the PR loop" | |
 | Local loop hint | Opt-in: `- mode: local` in the `## PR loop` section of `AGENTS.md` or `CLAUDE.md` (no variables) | "Local orchestrated mode is on…" |
@@ -135,7 +135,7 @@ twice), the branch's pending P3s and the branch diff.
 | After each Write, Edit and MultiEdit | `lint.sh hook` | Lint hits (block feedback or context) |
 | After an edit that adds a pitfall entry | `pitfall-lint.sh hook` | A request to start `ship-lint-author` |
 | A refused commit or push | `git-hook.sh`, in the Bash result | `claude-ship: commit refused: …` or the push refusal |
-| On demand | Skill files Claude reads | `SKILL.md`, `bootstrap.md`, `manual.md`, `orchestrate.md`, `filing.md`, `pitfall-lint.md` |
+| On demand | Skill files Claude reads | `SKILL.md`, `bootstrap.md`, `manual.md`, `orchestrate.md`, `orchestrate-plan.md`, `orchestrate-report.md`, `orchestrate-fallback.md`, `orchestrate-recovery.md`, `local-mode.md`, `filing.md`, `pitfall-lint.md` |
 
 Some work runs in separate processes that add nothing to Claude's context: the gate's headless `claude -p` reviewer sessions,
 the git hook processes, GitHub Actions and the subagents. Every reviewer run is logged in `~/.claude/state/review-costs.jsonl`.
@@ -169,12 +169,13 @@ In order; each step needs the one before it.
   branch (`hooks/p3-pending.sh`) and filed as issues when the PR is done. Docs-only changes get a Haiku claims check. Prompts are the `hooks/review-*.md` files, built by `hooks/review-lib.sh`. A change to a prompt, model or flag comes with a
   before/after `tests/evals/run.sh` result (seeded-bug cases; it costs tokens, so it runs by hand, not in CI;
   [`docs/gate.md`](docs/gate.md#changing-prompts-or-models)).
-- `skills/claude-ship/SKILL.md` and `skills/ship/`: the `ship` skill, listed as `claude-ship` (`SKILL.md` routes to `bootstrap.md`, `manual.md` and `orchestrate.md`: bootstrap a repo, request Codex reviews, triage by the outcome table,
+- `skills/claude-ship/SKILL.md` and `skills/ship/`: the `ship` skill, listed as `claude-ship` (`SKILL.md` routes to `bootstrap.md`, `manual.md`, `orchestrate.md` and `local-mode.md`: bootstrap a repo, request Codex reviews, triage by the outcome table,
   at most 3 rounds), its helper scripts, and the templates a bootstrap copies into a repo.
 - `skills/ship/filing.md`: when a session files an issue unasked (a bug in claude-ship's tooling, an agent that didn't
   follow its instructions, a bug in the project outside the task), how, and where. Installed with the skill, so any
   session can read it.
-- `skills/ship/orchestrate.md`, `agents/`, `hooks/orchestrate-hint.sh`, `hooks/explorer-bash.sh` and
+- `skills/ship/orchestrate.md` (a small core; `orchestrate-plan.md`, `orchestrate-report.md`, `orchestrate-fallback.md`,
+  `orchestrate-recovery.md` and `local-mode.md` load on demand), `agents/`, `hooks/orchestrate-hint.sh`, `hooks/explorer-bash.sh` and
   `hooks/codex-bash.sh`: the optional orchestrated mode (below).
 - `hooks/pitfall-lint.sh`: lists the `docs/pitfalls.md` entries that no lint rule covers, and asks the session for a lint
   author when an edit adds one (Pitfalls and lint rules, below).
@@ -202,7 +203,7 @@ the rest, one PR at a time (claude-ship #66):
 
 Progress lives on GitHub (PRs and labels), with the plans kept in `.git/claude-ship/` outside the repo's
 files, so the loop keeps going across automatic compaction, and resumes after a `/clear` with "continue the PR
-loop". The full process is in `skills/ship/orchestrate.md`. Without a master plan, ready issues are taken by the repo's priority labels (highest first), then oldest first.
+loop". The full process is in `skills/ship/orchestrate.md` (the core) and the files it points to. Without a master plan, ready issues are taken by the repo's priority labels (highest first), then oldest first.
 
 It starts by itself in plan mode, in repos where both `CLAUDE_AUTONOMOUS` and `CLAUDE_ORCHESTRATE` are `true`:
 the `orchestrate-hint.sh` hook (a `UserPromptSubmit` hook) points Claude to it once per session in each
@@ -214,7 +215,7 @@ and the gate still reviews every push.
 archive, the same cost model without the PR half: Opus plans, Haiku explores, Sonnet implements, one unit at a
 time, and nothing is committed, pushed or reviewed. A unit is done when its checks pass and, if the plan asks
 for it, you have checked it by hand. Opt in with `- mode: local` in the `## PR loop` section of the workspace's
-`AGENTS.md` or `CLAUDE.md` (no repo variables needed; the hook then points to it in plan mode too), or ask for
+`AGENTS.md` or `CLAUDE.md` (no repo variables needed; the hook then points to `local-mode.md` in plan mode too), or ask for
 "the local loop". Its state is in `~/.claude/state/claude-ship/local/`.
 
 ## The codex-review action

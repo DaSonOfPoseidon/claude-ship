@@ -12,11 +12,22 @@ fail=0
 
 # --- 1. Size budgets ---------------------------------------------------------------------------------------------------
 # One line per file: path, then its budget in bytes. A budget is the file's size when it was split off, times 1.15,
-# rounded up to 100.
+# rounded up to 100. An agent's budget is its size when this was added, times 1.15.
 cat >"$tmp/budgets" <<'EOF'
 skills/claude-ship/SKILL.md 3400
 skills/ship/bootstrap.md 4400
 skills/ship/manual.md 14100
+skills/ship/orchestrate.md 16000
+skills/ship/orchestrate-plan.md 3200
+skills/ship/orchestrate-report.md 11700
+skills/ship/orchestrate-fallback.md 3400
+skills/ship/orchestrate-recovery.md 7700
+skills/ship/local-mode.md 4900
+agents/ship-implementer.md 26000
+agents/ship-codex.md 22200
+agents/ship-lint-author.md 9100
+agents/ship-local-implementer.md 3300
+agents/ship-explorer.md 2100
 EOF
 while read -r file budget; do
 	if [ ! -f "$root/$file" ]; then
