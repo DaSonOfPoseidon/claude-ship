@@ -90,7 +90,7 @@ Delete a unit's plan file after its PR merges, and `loop.md` after the last unit
    in that loop: you wait for its final report.
 
 4. **Read its report.** Its `codex:` line is the last round's outcome, and its `ci:` line is CI's. `clean` with CI
-   green: go to 6. Anything else: read the bullet for its row below in `orchestrate-report.md` (its top says what the
+   green and no `background:` line that names ids: go to 6. Anything else: read the bullet for its row below in `orchestrate-report.md` (its top says what the
    fork-mode setting means for a `fix` line). A report can match several rows: handle each.
 
    | The report shows | Read |
