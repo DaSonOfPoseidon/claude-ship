@@ -17,6 +17,9 @@ isolate_git "$tmp"
 # named `closed` or the label `area:typo`, which the repo doesn't have.
 cat >"$tmp/bin/gh" <<EOF
 #!/bin/sh
+# Every call is kept, one argument per line, in \$tmp/calls/<n>: nopriv reads them.
+mkdir -p "$tmp/calls"
+printf '%s\n' "\$@" >"$tmp/calls/\$\$"
 case "\$1 \$2" in
 "variable get") eval "[ -n \"\\\${V_\$3+x}\" ] && echo \"\\\$V_\$3\"" ;;
 "repo view")
@@ -79,11 +82,31 @@ case "\$1 \$2" in
 	*" commits "*) printf '%s\n' "\${PRV_COMMITS:-}" ;;
 	*) exit 1 ;;
 	esac ;;
+"issue list")
+	# The destination's open issues (the dedupe of a routed finding): OPEN_ISSUES is the JSON list, LIST_FAIL makes gh
+	# fail; the arguments are kept in $tmp/listargs.
+	printf '%s\n' "\$@" >"$tmp/listargs"
+	[ -z "\${LIST_FAIL:-}" ] || exit 1
+	printf '%s' "\${OPEN_ISSUES:-[]}" ;;
 "issue view") eval "echo \"\\\${MS_\$3:-}\"" ;;
 "issue create")
+	# \$tmp/args is the last call's; \$tmp/args.<owner>_<repo> the last one for that repo. The URL names the repo (-R).
+	# REF_FAIL makes the filing in claude-ship fail.
+	repo=acme/app
+	prev=
+	for a in "\$@"; do
+		[ "\$prev" = -R ] && repo=\$a
+		prev=\$a
+	done
+	[ -z "\${REF_FAIL:-}" ] || [ "\$repo" != DaSonOfPoseidon/claude-ship ] || exit 1
 	printf '%s\n' "\$@" >"$tmp/args"
+	printf '%s\n' "\$@" >"$tmp/args.\$(echo "\$repo" | tr / _)"
 	case " \$* " in *" --milestone closed "* | *" --label area:typo "*) exit 1 ;; esac
-	echo https://github.com/acme/app/issues/9 ;;
+	echo "https://github.com/\$repo/issues/9" ;;
+"issue edit")
+	# gh issue edit <url> -R repo --body text: kept in \$tmp/editargs; EDIT_FAIL makes it fail.
+	[ -z "\${EDIT_FAIL:-}" ] || exit 1
+	printf '%s\n' "\$@" >"$tmp/editargs" ;;
 *) exit 1 ;;
 esac
 EOF
@@ -342,8 +365,8 @@ P3_DIR=$repo MS_3=Y expect src/x.c review:p3,milestone:later,status:ready ''
 unset P3_PR P3_DIR
 
 # An unedited copy of claude-ship's template (the only file the bootstrap copies verbatim) is a bug in the template, so
-# it is filed in claude-ship, under the template's path and labels, with no milestone and no private repo name. An
-# edited copy, any other file, a slug that is claude-ship and a failed read stay as they are.
+# it is filed in claude-ship, under the template's path and labels, with no milestone, when the project's repo is
+# public. An edited copy, any other file, a slug that is claude-ship and a failed read stay as they are.
 tpl=$root/skills/ship/templates/codex-review.yml
 wf=.github/workflows/codex-review.yml
 twant=skills/ship/templates/codex-review.yml
@@ -369,7 +392,7 @@ export COPY_FILE=$tpl
 # leaves what it was filed with in $tmp/args.
 tfile() {
 	jq -n --arg f "$1" --arg t "$2" '{file: $f, title: $t, body: "b > c"}' >"$tmp/finding.json"
-	rm -f "$tmp/args"
+	rm -rf "$tmp/args" "$tmp"/args.* "$tmp/editargs" "$tmp/calls"
 	(cd "${P3_DIR:-$tmp/same}" && PATH=$tmp/bin:$PATH sh "$root/hooks/p3-issue.sh" "${P3_SLUG:-acme/app}" "$tmp/finding.json" ${P3_PR:+"$P3_PR"}) >"$tmp/out" 2>"$tmp/err" || {
 		echo "FAIL: $1 wasn't filed ($2)"
 		sed 's/^/  /' "$tmp/err"
@@ -377,12 +400,12 @@ tfile() {
 		return 1
 	}
 }
-argof() { grep -A1 -x -- "$1" "$tmp/args" | sed -n 2p; }
+argof() { grep -A1 -x -- "$1" "${argsf:-$tmp/args}" | sed -n 2p; }
 # tcheck <what> <slug> <title> <first body line> <milestone> [<labels>]: what the last tfile filed.
 tcheck() {
 	want_labels=${6-}
-	got_body=$(grep -A1 -x -- --body "$tmp/args" | sed -n 2p)
-	got_labels=$(grep -A1 -x -- --label "$tmp/args" | grep -vx -e --label -e -- | paste -sd, -)
+	got_body=$(grep -A1 -x -- --body "${argsf:-$tmp/args}" | sed -n 2p)
+	got_labels=$(grep -A1 -x -- --label "${argsf:-$tmp/args}" | grep -vx -e --label -e -- | paste -sd, -)
 	if [ "$(argof -R)" != "$2" ] || [ "$(argof --title)" != "$3" ] || [ "$got_body" != "$4" ] ||
 		[ "$(argof --milestone)" != "$5" ] || { [ -n "$want_labels" ] && [ "$got_labels" != "$want_labels" ]; }; then
 		echo "FAIL: $1: filed in '$(argof -R)' as '$(argof --title)', body '$got_body', milestone '$(argof --milestone)', labels '$got_labels'"
@@ -396,15 +419,85 @@ from='Filed from an unedited copy in acme/app.'
 # Without a PR the copy is the checkout's HEAD. CLAUDE_P3_MILESTONE is auto here, and still no milestone is looked up.
 tfile "$wf" "$wf: bad trigger" &&
 	tcheck "identical copy" DaSonOfPoseidon/claude-ship "$twant: bad trigger" "$from" '' "$labels_t"
-# A private repo's name never reaches claude-ship: not when gh says so, and not when it can't say.
-for priv in true fail; do
-	REPO_PRIVATE=$priv tfile "$wf" "$wf: bad trigger" &&
-		tcheck "identical copy of a private repo ($priv)" DaSonOfPoseidon/claude-ship "$twant: bad trigger" 'Filed from an unedited copy in a private repo.' ''
-	grep -q acme/app "$tmp/args" && {
-		echo "FAIL: the private repo's name reached the issue ($priv)"
+# A private repo's finding (gh says so, or can't say) is filed in the project as before, with the project's milestone, and
+# gets a record in claude-ship, whose issues are public: the template's path, a marker with the hash of the title and the
+# count of private repos that have seen it, with no URL, repo name or finding text. The script prints the project's URL.
+privurl=https://github.com/acme/app/issues/9
+ptitle="$wf: bad trigger"
+pmarker="<!-- p3-private-ref: $(printf '%s' "$ptitle" | tr '[:upper:]' '[:lower:]' | tr -s '[:space:]' ' ' | sha256sum | cut -d' ' -f1) -->"
+ship_args=$tmp/args.DaSonOfPoseidon_claude-ship
+# nopriv <what>: no gh call aimed at claude-ship (its -R, its API path or its issue URLs) names the private repo.
+nopriv() {
+	for call in "$tmp"/calls/*; do
+		[ -e "$call" ] || continue
+		if grep -q DaSonOfPoseidon/claude-ship "$call" && grep -qi acme "$call"; then
+			echo "FAIL: $1: the private repo reached a gh call to claude-ship:"
+			sed 's/^/  /' "$call"
+			fail=1
+		fi
+	done
+}
+rec1='A P3 review finding on an unedited copy of this template, seen in 1 private repos. The finding stays in them.'
+# privcheck <what>: the project's issue is as filed before, and claude-ship's record is the one described above.
+privcheck() {
+	if [ "$(cat "$tmp/out")" != "$privurl" ]; then
+		echo "FAIL: $1: printed '$(cat "$tmp/out")', want $privurl"
 		fail=1
-	}
+	fi
+	argsf=$tmp/args.acme_app tcheck "$1: the project's issue" acme/app "$ptitle" "$own" ''
+	if [ ! -e "$ship_args" ]; then
+		echo "FAIL: $1: no record in claude-ship"
+		fail=1
+		return
+	fi
+	argsf=$ship_args tcheck "$1: the record" DaSonOfPoseidon/claude-ship "$twant: P3 found on a private repo's unedited copy" \
+		"$rec1" '' "$labels_t"
+	if ! grep -qxF -- "$pmarker" "$ship_args" || grep -q -e 'bad trigger' -e 'b > c' "$ship_args"; then
+		echo "FAIL: $1: the record lacks its marker or has the finding's text"
+		sed 's/^/  /' "$ship_args"
+		fail=1
+	fi
+	nopriv "$1"
+}
+for priv in true fail; do
+	REPO_PRIVATE=$priv V_CLAUDE_P3_MILESTONE=auto PRV_MS=X tfile "$wf" "$ptitle" && privcheck "private repo ($priv)"
 done
+# An open record with the same marker has its count raised, in its body and with no URL, and no second record is filed.
+ref='[{"title":"x","body":"A P3 review finding on an unedited copy of this template, seen in 2 private repos. The finding stays in them.\n\n'"$pmarker"'","url":"https://github.com/DaSonOfPoseidon/claude-ship/issues/8"}]'
+REPO_PRIVATE=true OPEN_ISSUES=$ref tfile "$wf" "$ptitle"
+[ "$(cat "$tmp/out")" = "$privurl" ] && [ ! -e "$ship_args" ] && [ "$(sed -n 1p "$tmp/editargs")" = issue ] &&
+	grep -qxF https://github.com/DaSonOfPoseidon/claude-ship/issues/8 "$tmp/editargs" &&
+	grep -qx -- 'A P3 review finding on an unedited copy of this template, seen in 3 private repos. The finding stays in them.' "$tmp/editargs" &&
+	grep -qxF -- "$pmarker" "$tmp/editargs" || {
+	echo "FAIL: an existing record wasn't edited to count 3 instead of a second one"
+	sed 's/^/  /' "$tmp/editargs"
+	fail=1
+}
+nopriv "private repo with a record"
+argsf=$tmp/args.acme_app tcheck "private repo with a record" acme/app "$ptitle" "$own" ''
+# A record with another marker is not this finding's.
+REPO_PRIVATE=true OPEN_ISSUES='[{"title":"x","body":"<!-- p3-private-ref: 0 -->","url":"https://github.com/DaSonOfPoseidon/claude-ship/issues/8"}]' tfile "$wf" "$ptitle" && privcheck "private repo, another record"
+# Whatever goes wrong in claude-ship, the project's issue stands: a warning, the project's URL and a success. That holds for
+# a record that can't be filed and for a record that can't be edited.
+REPO_PRIVATE=true REF_FAIL=1 tfile "$wf" "$ptitle"
+[ "$(cat "$tmp/out")" = "$privurl" ] && grep -q "couldn't file the record" "$tmp/err" || {
+	echo "FAIL: a failed record wasn't a warning with the project's URL ($(cat "$tmp/out"))"
+	sed 's/^/  /' "$tmp/err"
+	fail=1
+}
+nopriv "a failed record"
+REPO_PRIVATE=true EDIT_FAIL=1 OPEN_ISSUES=$ref tfile "$wf" "$ptitle"
+[ "$(cat "$tmp/out")" = "$privurl" ] && grep -q "couldn't update" "$tmp/err" || {
+	echo "FAIL: a failed edit wasn't a warning with the project's URL ($(cat "$tmp/out"))"
+	sed 's/^/  /' "$tmp/err"
+	fail=1
+}
+nopriv "a failed edit"
+# An edited private copy, or another file, has no record.
+REPO_PRIVATE=true P3_DIR=$tmp/edit tfile "$wf" "$ptitle" && [ ! -e "$ship_args" ] || {
+	echo "FAIL: an edited private copy got a record"
+	fail=1
+}
 # A title that doesn't start with the path stays as it is.
 tfile "$wf" "weak pin in the workflow" &&
 	tcheck "title without the path" DaSonOfPoseidon/claude-ship "weak pin in the workflow" "$from" ''
@@ -423,6 +516,31 @@ tfile "$wf" "weak pin in the workflow" &&
 	COPY_FILE=$tmp/empty.yml tfile "$wf" "$wf: bad trigger" && tcheck "empty file" acme/app "$wf: bad trigger" "$own" X
 	exit "$fail"
 ) || fail=1
+# A routed finding is looked up among claude-ship's open issues first, so a fresh clone of the project doesn't file it
+# again: a same-title issue (up to case and spacing) is printed and nothing is filed. A list that can't be read, or that
+# has no such issue, files as usual.
+dup='[{"title":"skills/ship/templates/codex-review.yml: Bad  TRIGGER","body":"x","url":"https://github.com/DaSonOfPoseidon/claude-ship/issues/5"}]'
+rm -f "$tmp/listargs"
+OPEN_ISSUES=$dup tfile "$wf" "$wf: bad trigger"
+[ "$(cat "$tmp/out")" = https://github.com/DaSonOfPoseidon/claude-ship/issues/5 ] && [ ! -e "$tmp/args" ] || {
+	echo "FAIL: a routed finding with an open duplicate in claude-ship wasn't reused ($(cat "$tmp/out"))"
+	fail=1
+}
+grep -qx DaSonOfPoseidon/claude-ship "$tmp/listargs" || {
+	echo "FAIL: the duplicate was looked up in the wrong repo"
+	fail=1
+}
+OPEN_ISSUES='[{"title":"other","body":"x","url":"https://github.com/DaSonOfPoseidon/claude-ship/issues/6"}]' tfile "$wf" "$wf: bad trigger" &&
+	tcheck "no duplicate" DaSonOfPoseidon/claude-ship "$twant: bad trigger" "$from" ''
+LIST_FAIL=1 OPEN_ISSUES=$dup tfile "$wf" "$wf: bad trigger" &&
+	tcheck "unreadable issue list" DaSonOfPoseidon/claude-ship "$twant: bad trigger" "$from" ''
+# A finding that stays in the project never looks at claude-ship's issues.
+rm -f "$tmp/listargs"
+OPEN_ISSUES=$dup P3_DIR=$tmp/edit tfile "$wf" "$wf: bad trigger" && tcheck "edited copy with a listed duplicate" acme/app "$wf: bad trigger" "$own" ''
+[ ! -e "$tmp/listargs" ] || {
+	echo "FAIL: a finding that stays in the project looked up claude-ship's issues"
+	fail=1
+}
 # Edited by a line or by the last newline, not in the table, no copy at HEAD, and claude-ship's own slug.
 P3_DIR=$tmp/edit tfile "$wf" "$wf: bad trigger" && tcheck "edited copy" acme/app "$wf: bad trigger" "$own" ''
 P3_DIR=$tmp/nonl tfile "$wf" "$wf: bad trigger" && tcheck "copy without its last newline" acme/app "$wf: bad trigger" "$own" ''
