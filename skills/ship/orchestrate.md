@@ -18,8 +18,8 @@ $3.12 to $1.34).
 | none needed: the workspace's `AGENTS.md` or `CLAUDE.md` has `- mode: local` in its `## PR loop` section | plan mode, given an objective | automatically: the hook points to **Local mode** (below). The marker wins over the variables, so a git repo with it runs the local loop |
 | no marker | any | only when the user asks for "the local loop" (any workspace, git or not) |
 
-Only the user sets the variables (`! gh variable set CLAUDE_ORCHESTRATE --body true`). Without the loop, the
-ship skill's steps run as usual, for one PR at a time in your own context.
+Only the user sets the variables (`! gh variable set CLAUDE_ORCHESTRATE --body true`). Without the loop,
+`manual.md`'s steps run as usual, for one PR at a time in your own context.
 
 The loop keeps `"env": {"CLAUDE_CODE_FORK_SUBAGENT": "0"}` set in `~/.claude/settings.json` (the owner's decision,
 claude-ship #160). Under Claude Code's fork mode a subagent's Agent call returns at once; with the setting, headless
@@ -113,7 +113,7 @@ Without an objective ("work the ready issues"), plan each issue as it comes up: 
    implementer starts a `ship-codex` agent after each push, which requests the review as soon as the pushed commit is
    the PR's head (it doesn't wait for CI), waits for it, then waits for CI to settle and reads it and the findings
    (a red CI goes to the implementer with the failing jobs' log tails, next to the round's findings), and applies
-   the rule-decided outcomes (the ship skill's step 4 table: in round 1 or 2 a P3 is kept pending
+   the rule-decided outcomes (`manual.md` step 4's table: in round 1 or 2 a P3 is kept pending
    unless the round also has a P0-P2 finding, and then it goes to the implementer with the other fixes; in round 3 a P2
    or P3 is filed as an issue). The implementer reads each finding it is sent in full and judges it, the P0-P2 ones first: it
    fixes the valid ones, answers the invalid ones with evidence, fixes or answers the round's P3s too if it
@@ -171,11 +171,11 @@ Without an objective ("work the ready issues"), plan each issue as it comes up: 
      file (it would be empty), run only `gh workflow run codex-review.yml -R <slug> -f pr=<pr>` again. For a
      thread failure, a failed call may have done part of its work, so never rerun the file as it is. Read the
      file, remove the `done:` threads' entries, then check the failed thread for a half-applied reply or filed
-     issue (its replies, and `gh issue list` for the finding), as the ship skill's step 4 says, and remove or
+     issue (its replies, and `gh issue list` for the finding), as `manual.md` step 4 says, and remove or
      adjust that entry too. Then run `~/.claude/skills/ship/codex-triage.sh <pr> <file> <slug>` once on what is left,
      from any checkout of the repo (with the slug, `p3-issue.sh` reads the milestone from the PR on GitHub, not from
      the cwd's branch). If the Write itself was denied and
-     there is no file, write one from `codex-findings.sh` and the ship skill's step 4 table. You triage by hand
+     there is no file, write one from `codex-findings.sh` and `manual.md` step 4's table. You triage by hand
      only these.
    - A `pitfalls:` line (it comes with any of the outcomes above, so read it besides them): the pitfall hook advised the
      implementer to have a lint rule written for new `docs/pitfalls.md` entries, and it left that to you. Start a
@@ -214,14 +214,14 @@ Without an objective ("work the ready issues"), plan each issue as it comes up: 
      the threads the implementer already answered. Don't post `@codex review` by hand.
 5. **Fallback flow (the implementer couldn't start `ship-codex`).** It requested round 1 and stopped. Then:
    - Run `~/.claude/skills/ship/codex-wait.sh <pr>` alone in a background command (nothing chained after it),
-     with the exit codes as in the ship skill's step 3.4. Since your own checkout isn't on the PR's branch,
+     with the exit codes as in `manual.md` step 3.4. Since your own checkout isn't on the PR's branch,
      check that the printed status names the PR's head (`gh pr view <pr> --json headRefOid -q .headRefOid`),
      not your HEAD, and to request again after exit 3 run, from the implementer's worktree,
      `cd <worktree> && ~/.claude/skills/ship/codex-round.sh <pr>` and only below 3
      `cd <worktree> && ~/.claude/skills/ship/codex-request.sh <pr> <slug> <head sha>`.
-   - Triage with `codex-findings.sh` and the ship skill's step 4 table. **Not valid / file an issue / keep pending:** write the
+   - Triage with `codex-findings.sh` and `manual.md` step 4's table. **Not valid / file an issue / keep pending:** write the
      entries to a JSON file with the Write tool and run `~/.claude/skills/ship/codex-triage.sh <pr> <file> <slug>`
-     (format in the ship skill's step 4) from any checkout of the repo; it is yours to run since subagents can't resolve
+     (format in `manual.md` step 4) from any checkout of the repo; it is yours to run since subagents can't resolve
      threads (#100). When the round also sends fixes, hold these entries and run the file once after the
      implementer's report, with its replied threads added as `resolve` entries.
    - **Fix:** send the findings, with thread ids and what each fix should be, to the same implementer
@@ -241,7 +241,7 @@ Without an objective ("work the ready issues"), plan each issue as it comes up: 
    - **Nothing to fix:** the script has already rechecked the status (`gh workflow run codex-review.yml`).
 
    Then wait again. Rounds are capped at 3 as in the ship skill.
-6. **Done** when the ship skill's step 5 holds (CI, `codex-review`, any repo PR gate, pitfalls entries). Check
+6. **Done** when `manual.md` step 5 holds (CI, `codex-review`, any repo PR gate, pitfalls entries). Check
    `codex-review` with `gh pr view <pr> --json statusCheckRollup`, or `~/.claude/skills/ship/codex-status.sh <pr>`, which
    outside GitHub Actions only prints the status and never sets it (on the bootstrap PR it prints `success` but sets nothing).
    - **The pending P3s** (`hooks/p3-pending.sh`; the gate keeps its confirmed P3s, and `ship-codex` Codex's P3s of rounds 1
@@ -313,7 +313,7 @@ is the plan file's `- **Branch:**` field) and take the first row of this table t
 |---|---|
 | The work needs hardware, a car or device session, or a design decision | the user's call |
 | A safety or policy change, or a gate finding you or the implementer judge wrong (a waiver) | only the user waives |
-| A P0/P1 Codex finding in round 3 or later, or a wish for a round past the cap (the user runs `! ~/.claude/skills/ship/codex-allow.sh <pr> <owner/repo>`) | the ship skill's outcome table; only the user lifts the cap |
+| A P0/P1 Codex finding in round 3 or later, or a wish for a round past the cap (the user runs `! ~/.claude/skills/ship/codex-allow.sh <pr> <owner/repo>`) | `manual.md`'s outcome table (step 4); only the user lifts the cap |
 | CI fails for a reason outside the PR, CI stays pending for 20 minutes (`ci-timeout`), or Codex stalls twice on one head | not fixable in the PR |
 | The implementer reports the plan is wrong, and fixing it changes what the user approved | re-approval |
 

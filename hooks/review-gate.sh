@@ -7,7 +7,7 @@
 #
 # Opt-in per GitHub repo: it runs only where the repo variable CLAUDE_AUTONOMOUS is `true`
 #   gh variable set CLAUDE_AUTONOMOUS --body true -R <owner/repo>
-# and needs the repo's rules in AGENTS.md › `## Code Review Rules` (the `ship` skill's bootstrap writes them).
+# and needs the repo's rules in AGENTS.md › `## Code Review Rules` (`bootstrap.md` of the `ship` skill writes them).
 # Exit 0 allows the tool call; exit 2 blocks it and shows stderr to Claude.
 #
 # The user (not Claude) can waive a review they judge wrong, from the checkout whose HEAD it waives:
@@ -1878,7 +1878,7 @@ for rules_ref in "$upstream" HEAD; do
 	[ -z "$rules" ] || break
 done
 if [ -z "$rules" ]; then
-	echo "Blocked: $slug has CLAUDE_AUTONOMOUS on but no \`## Code Review Rules\` in AGENTS.md. Bootstrap first: run the ship skill's bootstrap step, then push." >&2
+	echo "Blocked: $slug has CLAUDE_AUTONOMOUS on but no \`## Code Review Rules\` in AGENTS.md. Bootstrap first: read the ship skill's bootstrap.md (~/.claude/skills/ship/bootstrap.md), then push." >&2
 	exit 2
 fi
 
