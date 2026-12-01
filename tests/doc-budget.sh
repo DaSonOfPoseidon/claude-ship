@@ -120,17 +120,19 @@ if [ -s "$tmp/pointers" ]; then
 fi
 
 # --- 3. The clean-report shortcut -------------------------------------------------------------------------------------
-# Step 4 of the loop sends a `clean` report with green CI straight to step 6. A `background:` line that names ids is a stop
-# sign for any report, a clean one included (#308), as is a notice that it is "waiting on its own background work", so the
-# shortcut must name the stop sign as an exception.
+# Step 4 of the loop sends a `clean` report with green CI straight to step 6. The shortcut must not skip a row that applies
+# with any outcome: a `background:` line that names ids is a stop sign (#308), and a `pitfalls:` or `tooling:` line is
+# follow-up work only step 4 starts. So it has to name all three.
 shortcut=$(awk '/^4\. \*\*Read its report/ { on = 1 } on && /^   \| / { exit } on { print }' "$root/skills/ship/orchestrate.md")
-case $shortcut in
-*"go to 6"*"background-work stop sign"*|*"background-work stop sign"*"go to 6"*) ;;
-*)
-	echo "FAIL: skills/ship/orchestrate.md step 4: the \`clean\` shortcut to step 6 must exclude the background-work stop sign (#308)"
-	fail=1
-	;;
-esac
+for word in 'go to 6' '`background:`' '`pitfalls:`' '`tooling:`'; do
+	case $shortcut in
+	*"$word"*) ;;
+	*)
+		echo "FAIL: skills/ship/orchestrate.md step 4: the \`clean\` shortcut to step 6 doesn't mention $word"
+		fail=1
+		;;
+	esac
+done
 
 [ "$fail" = 0 ] && echo "ok: doc-budget"
 exit "$fail"
