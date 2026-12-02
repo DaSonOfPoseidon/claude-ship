@@ -12,11 +12,22 @@ fail=0
 
 # --- 1. Size budgets ---------------------------------------------------------------------------------------------------
 # One line per file: path, then its budget in bytes. A budget is the file's size when it was split off, times 1.15,
-# rounded up to 100.
+# rounded up to 100. An agent's budget is its size when this was added, times 1.15.
 cat >"$tmp/budgets" <<'EOF'
 skills/claude-ship/SKILL.md 3400
 skills/ship/bootstrap.md 4400
 skills/ship/manual.md 14100
+skills/ship/orchestrate.md 16000
+skills/ship/orchestrate-plan.md 3200
+skills/ship/orchestrate-report.md 11700
+skills/ship/orchestrate-fallback.md 3400
+skills/ship/orchestrate-recovery.md 7700
+skills/ship/local-mode.md 4900
+agents/ship-implementer.md 26000
+agents/ship-codex.md 22200
+agents/ship-lint-author.md 9100
+agents/ship-local-implementer.md 3300
+agents/ship-explorer.md 2100
 EOF
 while read -r file budget; do
 	if [ ! -f "$root/$file" ]; then
@@ -107,6 +118,21 @@ if [ -s "$tmp/pointers" ]; then
 	cat "$tmp/pointers"
 	fail=1
 fi
+
+# --- 3. The clean-report shortcut -------------------------------------------------------------------------------------
+# Step 4 of the loop sends a `clean` report with green CI straight to step 6. The shortcut must not skip a row that applies
+# with any outcome: a `background:` line that names ids is a stop sign (#308), and a `pitfalls:` or `tooling:` line is
+# follow-up work only step 4 starts. So it has to name all three.
+shortcut=$(awk '/^4\. \*\*Read its report/ { on = 1 } on && /^   \| / { exit } on { print }' "$root/skills/ship/orchestrate.md")
+for word in 'go to 6' '`background:`' '`pitfalls:`' '`tooling:`'; do
+	case $shortcut in
+	*"$word"*) ;;
+	*)
+		echo "FAIL: skills/ship/orchestrate.md step 4: the \`clean\` shortcut to step 6 doesn't mention $word"
+		fail=1
+		;;
+	esac
+done
 
 [ "$fail" = 0 ] && echo "ok: doc-budget"
 exit "$fail"

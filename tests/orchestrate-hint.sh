@@ -37,10 +37,15 @@ hint() {
 	rc=$?
 	got=no
 	# jq 1.6 exits 0 with -e on empty input, so check there is output first.
-	[ -s "$tmp/out" ] && jq -e '.hookSpecificOutput.additionalContext | test("orchestrate.md")' "$tmp/out" >/dev/null 2>&1 &&
-		got=yes
-	[ "$got" = yes ] && jq -e '.hookSpecificOutput.additionalContext | test("^Local orchestrated mode is on for ")' "$tmp/out" >/dev/null 2>&1 &&
-		got=local
+	# The GitHub hint points to orchestrate.md and orchestrate-plan.md, the local one to local-mode.md and the sections of
+	# those two that it applies as written (a hint that names only local-mode.md left them unread).
+	if [ -s "$tmp/out" ]; then
+		if jq -e '.hookSpecificOutput.additionalContext | test("^Local orchestrated mode is on for ") and test("local-mode\\.md") and test("orchestrate\\.md") and test("orchestrate-plan\\.md")' "$tmp/out" >/dev/null 2>&1; then
+			got=local
+		elif jq -e '.hookSpecificOutput.additionalContext | test("orchestrate\\.md") and test("orchestrate-plan\\.md")' "$tmp/out" >/dev/null 2>&1; then
+			got=yes
+		fi
+	fi
 	if [ "$rc" != 0 ] || [ "$got" != "$1" ] || { [ "$got" = local ] && [ -s "$tmp/gh-calls" ]; }; then
 		echo "FAIL (exit $rc, hint $got, want $1): $2"
 		sed 's/^/  /' "$tmp/out" "$tmp/err"

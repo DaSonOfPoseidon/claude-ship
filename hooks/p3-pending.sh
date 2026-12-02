@@ -13,7 +13,7 @@
 #   p3-pending.sh file <pr> [<owner/repo>]        file what is still pending for the PR's head branch, once
 #
 # State: <git common dir>/review-gate/p3-pending/<branch slug>.jsonl, so every worktree of the clone shares it. The slug is
-# the branch with `%` written `%25`, then `+` written `%2B`, then `/` written `+` (as orchestrate.md's plan files).
+# the branch with `%` written `%25`, then `+` written `%2B`, then `/` written `+` (as `orchestrate.md › State` has it for plan files).
 # One JSON object per line: key (the cksum of the title, the gate's p3-filed.tsv key), title, file, line, summary,
 # failure_scenario, head (the commit that was reviewed) and body (the text the issue gets). `add` takes a JSON with
 # file, line (a number, or null for a Codex comment that has no line), summary, failure_scenario (may be ""), title and

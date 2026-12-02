@@ -2,10 +2,10 @@
 # Source: github.com/DaSonOfPoseidon/claude-ship (hooks/), deployed into ~/.claude by its install.sh from main.
 #
 # UserPromptSubmit hook: in plan mode, in a GitHub repo where CLAUDE_AUTONOMOUS and CLAUDE_ORCHESTRATE are both
-# `true`, it points Claude to the `ship` skill's orchestrated PR loop (skills/ship/orchestrate.md), once per
-# session and repo (claude-ship #66; docs/scripts.md). On any error it adds nothing and lets the prompt through;
-# a variable lookup that fails for any reason but "not found" (network, rate limit) isn't remembered either, so
-# the next prompt asks again (claude-ship #67).
+# `true`, it points Claude to the `ship` skill's orchestrated PR loop (skills/ship/orchestrate.md and
+# orchestrate-plan.md), once per session and repo (claude-ship #66; docs/scripts.md). On any error it adds nothing and
+# lets the prompt through; a variable lookup that fails for any reason but "not found" (network, rate limit) isn't
+# remembered either, so the next prompt asks again (claude-ship #67).
 #
 # A workspace (the git toplevel, else the cwd) whose AGENTS.md or CLAUDE.md has `- mode: local` in its `## PR loop`
 # section gets the local loop's hint instead, with no repo variable and no `gh` (claude-ship #82). It reads only
@@ -80,8 +80,8 @@ if scan "$top/AGENTS.md" local || scan "$top/CLAUDE.md" local; then
 	mkdir -p "$marks" 2>/dev/null && : >"$mark" 2>/dev/null
 	jq -nc --arg dir "$top" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: (
 		"Local orchestrated mode is on for " + $dir + " (## PR loop \u203a mode: local). If this prompt is an "
-		+ "objective to plan, read ~/.claude/skills/ship/orchestrate.md \u203a Local mode now, explore with the "
-		+ "ship-explorer agent instead of Explore, and write the plan in its master-plan shape. Once the plan is "
+		+ "objective to plan, read ~/.claude/skills/ship/local-mode.md now, and the parts of orchestrate.md and orchestrate-plan.md "
+		+ "(same directory) that it names; explore with the ship-explorer agent instead of Explore, and write the plan in its master-plan shape. Once the plan is "
 		+ "approved, run the local loop it describes: one unit at a time, no commits, PRs, gate or Codex.")}}'
 	exit 0
 fi
@@ -118,6 +118,6 @@ fi
 
 jq -nc --arg repo "$slug" --arg defaults "$defaults" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: (
 	"Orchestrated mode is on for " + $repo + " (CLAUDE_ORCHESTRATE). If this prompt is an objective to plan, "
-	+ "read ~/.claude/skills/ship/orchestrate.md now, explore with the ship-explorer agent instead of Explore, "
+	+ "read ~/.claude/skills/ship/orchestrate.md and orchestrate-plan.md now, explore with the ship-explorer agent instead of Explore, "
 	+ "and write the plan in its master-plan shape. Once the plan is approved, run the PR loop it describes."
 	+ (if $defaults == "" then "" else " " + $defaults end))}}'

@@ -3,7 +3,7 @@
 When a session finds a bug, or an agent that didn't do what its instructions say, it files the issue (or comments on
 the one that exists) without asking, then tells the user in one line. This file is the one home for these rules:
 `install.sh` deploys it to `~/.claude/skills/ship/filing.md`, so any session can read it, with the `ship` skill or
-without. `SKILL.md` (Filing what goes wrong), `orchestrate.md` (step 4) and `agents/ship-implementer.md` (the
+without. `SKILL.md` (Filing what goes wrong), `orchestrate-report.md` (Tooling) and `agents/ship-implementer.md` (the
 `tooling:` line) point here and don't repeat it.
 
 ## What to file, and where
