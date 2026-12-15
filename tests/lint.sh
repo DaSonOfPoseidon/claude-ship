@@ -1,7 +1,8 @@
 #!/bin/sh
 # Tests hooks/lint.sh, the hygiene linter for added lines: the diff parsing (hunk headers, binary and deleted files,
 # paths with spaces), the three config layers and the grammar (settings lines, `ban` with `comment` and `unless`,
-# `skip`, malformed lines), the two coded rules (conflict-marker, invisible-char), the default rule set of hooks/lint-rules
+# `skip`, malformed lines), the three coded rules (conflict-marker, invisible-char, doc-size: thresholds, growth only,
+# AGENTS.md chains, every mode), the default rule set of hooks/lint-rules
 # (a hit and a near miss for each), the `rules` mode and the exit codes.
 # Real repos and a bare origin; HOME is a temporary directory, so the real ~/.claude/claude-ship/lint is never read.
 # The conflict markers and invisible characters in fixtures are built with printf, so this file passes its own lint.
@@ -1853,6 +1854,635 @@ want own-check 0
 has own-check 'cases:'
 lacks own-check 'case FAIL'
 
+# --- doc-size: the whole file's size in bytes after the change, reported only when the change grows it ---
+# bytes <n>: exactly n bytes of text (lines of at most 100 bytes). putn <path> <n>: writes them to a file of the repo (any
+# directory) and stages it. mbytes <chars>: that many two-byte characters (no newline).
+bytes() {
+	awk -v n="$1" 'BEGIN { while (n > 0) { k = (n > 100) ? 100 : n; s = ""; for (i = 1; i < k; i++) s = s "x"; print s; n -= k } }'
+}
+mbytes() { awk -v n="$1" 'BEGIN { for (i = 0; i < n; i++) printf "\303\251" }'; }
+putn() {
+	mkdir -p "$(dirname "$repo/$1")"
+	bytes "$2" >"$repo/$1"
+	git -C "$repo" add -A
+}
+# dsize <name> <path> <bytes> <exit> <level|none>: a new file of that size, staged, in a repo with the default rules.
+dsize() {
+	fixture
+	putn "$2" "$3"
+	lint staged
+	want "$1" "$4"
+	if [ "$5" = none ]; then
+		lacks "$1" 'doc-size'
+	else
+		has "$1" "$2:1: doc-size ($5):"
+	fi
+}
+
+# The thresholds at the default levels: warn for any .md, error for AGENTS.md and CLAUDE.md. 24575 is under, 24576 warns,
+# 32767 is the last warning, 32768 is an error (a doc at warn level never is).
+dsize ds-md-24575 docs/a.md 24575 0 none
+dsize ds-md-24576 docs/a.md 24576 0 warn
+dsize ds-md-32768 docs/a.md 32768 0 warn
+dsize ds-md-huge docs/a.md 150000 0 warn
+dsize ds-claude-24575 CLAUDE.md 24575 0 none
+dsize ds-claude-24576 CLAUDE.md 24576 0 warn
+dsize ds-claude-32767 CLAUDE.md 32767 0 warn
+dsize ds-claude-32768 CLAUDE.md 32768 1 error
+dsize ds-claude-nested sub/dir/CLAUDE.md 32768 1 error
+dsize ds-agents-24576 AGENTS.md 24576 0 warn
+dsize ds-agents-32767 AGENTS.md 32767 0 warn
+dsize ds-agents-32768 AGENTS.md 32768 1 error
+dsize ds-agents-nested sub/AGENTS.md 32768 1 error
+dsize ds-agents-nested-only sub/deeper/AGENTS.md 24576 0 warn
+dsize ds-txt docs/a.txt 40000 0 none
+dsize ds-lookalike docs/NOAGENTS.md 40000 0 warn
+dsize ds-lookalike2 xAGENTS.md 40000 0 warn
+has ds-lookalike2 'xAGENTS.md:1: doc-size (warn)'
+# The message: the size in bytes, the limit it reached, and the way out.
+fixture
+putn CLAUDE.md 32768
+lint staged
+has ds-message '32768 bytes'
+has ds-message 'limit'
+has ds-message 'nested AGENTS.md'
+has ds-message 'read on demand'
+has ds-message 'lint: 1 error(s), 0 warning(s)'
+lacks ds-message 'chain'
+fixture
+putn CLAUDE.md 24576
+lint staged
+has ds-message-warn '24576 bytes'
+has ds-message-warn 'lint: 0 error(s), 1 warning(s)'
+
+# Levels come from the config: warn never refuses, error does at 32768, off and skip say nothing.
+fixture
+install 'doc-size warn AGENTS.md'
+putn AGENTS.md 40000
+lint staged
+want ds-level-warn 0
+has ds-level-warn 'AGENTS.md:1: doc-size (warn):'
+fixture
+install 'doc-size error docs/*.md'
+putn docs/a.md 32768
+lint staged
+want ds-level-error 1
+has ds-level-error 'docs/a.md:1: doc-size (error):'
+fixture
+install 'doc-size error docs/*.md'
+putn docs/a.md 32767
+lint staged
+want ds-level-error-32767 0
+has ds-level-error-32767 'docs/a.md:1: doc-size (warn):'
+fixture
+install 'doc-size off'
+putn CLAUDE.md 40000
+lint staged
+want ds-off 0
+lacks ds-off 'doc-size'
+fixture
+install 'doc-size off CLAUDE.md'
+putn CLAUDE.md 40000
+putn docs/a.md 30000
+lint staged
+want ds-off-glob 0
+lacks ds-off-glob 'CLAUDE.md:'
+has ds-off-glob 'docs/a.md:1: doc-size (warn)'
+fixture
+install 'skip docs/*'
+putn docs/a.md 40000
+lint staged
+want ds-skip 0
+lacks ds-skip 'doc-size'
+fixture
+install 'doc-size error docs/*.txt'
+putn docs/a.txt 32768
+lint staged
+want ds-new-glob 1
+has ds-new-glob 'docs/a.txt:1: doc-size (error):'
+fixture
+install '* off'
+putn CLAUDE.md 40000
+lint staged
+want ds-star-off 0
+lacks ds-star-off 'doc-size'
+# The project layer, read from the default branch, can lower a level; the branch's own edit of it can't.
+fixture
+set_default_project 'doc-size warn CLAUDE.md'
+putn CLAUDE.md 40000
+lint staged
+want ds-project-warn 0
+has ds-project-warn 'CLAUDE.md:1: doc-size (warn):'
+fixture
+mkdir -p "$repo/.github/claude-ship"
+printf 'doc-size off CLAUDE.md\n' >"$repo/.github/claude-ship/lint"
+putn CLAUDE.md 40000
+lint staged
+want ds-project-branch-cannot-weaken 1
+has ds-project-branch-cannot-weaken 'CLAUDE.md:1: doc-size (error):'
+
+# Growth only: shrinking, or rewriting at the same size, is never reported, however big the file still is.
+fixture
+putn AGENTS.md 150000
+commit
+putn AGENTS.md 100000
+lint staged
+want ds-shrink 0
+lacks ds-shrink 'doc-size'
+putn AGENTS.md 150000
+bytes 150000 | tr x y >"$repo/AGENTS.md"
+git -C "$repo" add -A
+lint staged
+want ds-same-size 0
+lacks ds-same-size 'doc-size'
+putn AGENTS.md 150001
+lint staged
+want ds-one-byte 1
+has ds-one-byte 'AGENTS.md:1: doc-size (error):'
+has ds-one-byte '150001 bytes'
+fixture
+putn CLAUDE.md 32768
+commit
+putn CLAUDE.md 32768
+printf 'more\n' >>"$repo/CLAUDE.md"
+git -C "$repo" add -A
+lint staged
+want ds-grow-small 1
+has ds-grow-small 'CLAUDE.md:1: doc-size (error):'
+# A doc under the limit that grows but stays under 24 KiB, and one that crosses it.
+fixture
+putn docs/a.md 20000
+commit
+putn docs/a.md 24000
+lint staged
+want ds-grow-under 0
+lacks ds-grow-under 'doc-size'
+putn docs/a.md 24576
+lint staged
+want ds-grow-across 0
+has ds-grow-across 'docs/a.md:1: doc-size (warn):'
+# An unchanged oversize doc beside a change that has no .md in it: nothing extra.
+fixture
+putn CLAUDE.md 40000
+commit
+put src/a.txt 'x\n'
+lint staged
+want ds-unchanged-doc 0
+lacks ds-unchanged-doc 'doc-size'
+# A removal-only change to one doc beside a growing one.
+fixture
+putn docs/a.md 30000
+putn docs/b.md 10000
+commit
+putn docs/a.md 29000
+putn docs/b.md 25000
+lint staged
+want ds-removal-beside-growth 0
+has ds-removal-beside-growth 'docs/b.md:1: doc-size (warn):'
+lacks ds-removal-beside-growth 'docs/a.md:'
+# New file, deleted file, first commit of a repo (no HEAD), renamed doc (--no-renames: counted as new).
+fixture
+putn CLAUDE.md 40000
+commit
+git -C "$repo" rm -q CLAUDE.md
+lint staged
+want ds-deleted 0
+lacks ds-deleted 'doc-size'
+fixture
+putn CLAUDE.md 40000
+commit
+mkdir -p "$repo/sub"
+git -C "$repo" mv CLAUDE.md sub/CLAUDE.md
+lint staged
+want ds-renamed 1
+has ds-renamed 'sub/CLAUDE.md:1: doc-size (error):'
+n=$((n + 1))
+repo=$tmp/repo$n
+git init -q -b main "$repo"
+putn CLAUDE.md 33000
+lint staged
+want ds-first-commit 1
+has ds-first-commit 'CLAUDE.md:1: doc-size (error):'
+n=$((n + 1))
+repo=$tmp/repo$n
+git init -q -b main "$repo"
+putn CLAUDE.md 100
+lint staged
+want ds-first-commit-small 0
+lacks ds-first-commit-small 'doc-size'
+# The staged blob counts, never the working tree.
+fixture
+putn CLAUDE.md 33000
+printf 'tiny\n' >"$repo/CLAUDE.md"
+lint staged
+want ds-staged-blob 1
+has ds-staged-blob 'CLAUDE.md:1: doc-size (error):'
+has ds-staged-blob '33000 bytes'
+fixture
+putn CLAUDE.md 100
+bytes 40000 >"$repo/CLAUDE.md"
+lint staged
+want ds-worktree-ignored 0
+lacks ds-worktree-ignored 'doc-size'
+# Bytes, not characters: 12287 two-byte characters are 24574 bytes, 12288 are 24576.
+fixture
+mbytes 12287 >"$repo/m.md"
+git -C "$repo" add -A
+lint staged
+want ds-multibyte-under 0
+lacks ds-multibyte-under 'doc-size'
+mbytes 12288 >"$repo/m.md"
+git -C "$repo" add -A
+lint staged
+want ds-multibyte 0
+has ds-multibyte 'm.md:1: doc-size (warn):'
+has ds-multibyte '24576 bytes'
+# A path with spaces and non-ASCII characters.
+fixture
+putn 'docs/my doc é.md' 30000
+lint staged
+want ds-odd-path 0
+has ds-odd-path 'docs/my doc é.md:1: doc-size (warn):'
+fixture
+putn 'tab	name.md' 30000
+lint staged
+want ds-tab-path 0
+has ds-tab-path 'doc-size (warn):'
+# A symlinked CLAUDE.md is the link's own blob (a few bytes), not the file it points to.
+fixture
+putn AGENTS.md 33000
+ln -s AGENTS.md "$repo/CLAUDE.md"
+git -C "$repo" add -A
+lint staged
+want ds-symlink 1
+has ds-symlink 'AGENTS.md:1: doc-size (error):'
+lacks ds-symlink 'CLAUDE.md:1:'
+# --only: doc-size alone, and any other rule says nothing about size.
+fixture
+putn CLAUDE.md 40000
+put c.txt '%s HEAD\n' "$(mk LLLLLLL)"
+lint staged --only doc-size
+want ds-only 1
+has ds-only 'CLAUDE.md:1: doc-size (error):'
+lacks ds-only 'conflict-marker'
+lint staged --only conflict-marker
+want ds-only-other 1
+has ds-only-other 'conflict-marker (error)'
+lacks ds-only-other 'doc-size'
+fixture
+putn CLAUDE.md 40000
+lint staged --only invisible-char
+want ds-only-silent 0
+lacks ds-only-silent 'doc-size'
+# `rules` lists doc-size, with the config line that set the level.
+fixture
+lint rules CLAUDE.md
+grep -Eq '^ +doc-size +error +' "$tmp/out" || {
+	echo "FAIL (ds-rules-claude): doc-size is not error for CLAUDE.md"
+	sed 's/^/  out: /' "$tmp/out"
+	fail=1
+}
+lint rules docs/a.md
+grep -Eq '^ +doc-size +warn +' "$tmp/out" || {
+	echo "FAIL (ds-rules-md): doc-size is not warn for docs/a.md"
+	sed 's/^/  out: /' "$tmp/out"
+	fail=1
+}
+lint rules src/a.txt
+grep -Eq '^ +doc-size +off +' "$tmp/out" || {
+	echo "FAIL (ds-rules-txt): doc-size is not off for src/a.txt"
+	sed 's/^/  out: /' "$tmp/out"
+	fail=1
+}
+
+# AGENTS.md is measured as a chain: every AGENTS.md from the repo root down to its folder (what Codex counts).
+# Root 20000 and a nested file of 12768 are exactly 32768; 12767 is a warning.
+fixture
+putn AGENTS.md 20000
+putn sub/AGENTS.md 12768
+lint staged
+want ds-chain-32768 1
+has ds-chain-32768 'sub/AGENTS.md:1: doc-size (error):'
+has ds-chain-32768 'chain'
+has ds-chain-32768 '32768 bytes'
+has ds-chain-32768 'AGENTS.md + sub/AGENTS.md'
+lacks ds-chain-32768 'lint: 2 error'
+fixture
+putn AGENTS.md 20000
+putn sub/AGENTS.md 12767
+lint staged
+want ds-chain-32767 0
+has ds-chain-32767 'sub/AGENTS.md:1: doc-size (warn):'
+# Growing the root pushes a deeper, unchanged chain over while the root alone is small; a sibling's isn't in it.
+fixture
+putn AGENTS.md 1000
+putn a/AGENTS.md 31000
+putn b/AGENTS.md 2000
+putn a/x/AGENTS.md 100
+commit
+putn AGENTS.md 2000
+lint staged
+want ds-chain-grown-root 1
+has ds-chain-grown-root 'a/AGENTS.md:1: doc-size (error):'
+has ds-chain-grown-root 'a/x/AGENTS.md:1: doc-size (error):'
+lacks ds-chain-grown-root 'b/AGENTS.md:'
+has ds-chain-grown-root 'lint: 2 error(s), 0 warning(s)'
+# A sibling folder's AGENTS.md is not in the chain.
+fixture
+putn AGENTS.md 1000
+putn a/AGENTS.md 31000
+putn b/AGENTS.md 2000
+commit
+putn b/AGENTS.md 3000
+lint staged
+want ds-chain-sibling 0
+lacks ds-chain-sibling 'doc-size'
+# Growing a nested file, while the root is unchanged and small.
+fixture
+putn AGENTS.md 1000
+putn a/AGENTS.md 31000
+commit
+putn a/AGENTS.md 31800
+lint staged
+want ds-chain-nested-grown 1
+has ds-chain-nested-grown 'a/AGENTS.md:1: doc-size (error):'
+# Text moved from the root to a nested file leaves the chain the same size: not reported.
+fixture
+putn AGENTS.md 40000
+commit
+putn AGENTS.md 30000
+putn sub/AGENTS.md 10000
+lint staged
+want ds-chain-moved 0
+lacks ds-chain-moved 'doc-size'
+# Deleting the root shrinks the chains; a nested file that grows by a byte still has a smaller chain than before.
+fixture
+putn AGENTS.md 20000
+putn sub/AGENTS.md 20000
+commit
+git -C "$repo" rm -q AGENTS.md
+putn sub/AGENTS.md 20001
+lint staged
+want ds-chain-root-deleted 0
+lacks ds-chain-root-deleted 'doc-size'
+# A nested AGENTS.md of an unborn repo, and a new root beside an existing nested chain.
+fixture
+putn sub/AGENTS.md 30000
+commit
+putn AGENTS.md 3000
+lint staged
+want ds-chain-new-root 1
+has ds-chain-new-root 'sub/AGENTS.md:1: doc-size (error):'
+# Chain members that are in a folder with a space or a non-ASCII name.
+fixture
+putn 'a b/AGENTS.md' 20000
+putn 'a b/é/AGENTS.md' 12768
+lint staged
+want ds-chain-odd-path 1
+has ds-chain-odd-path 'a b/é/AGENTS.md:1: doc-size (error):'
+# The first commit of a repo (no HEAD) with a chain, and the command run from a subfolder of the repo.
+n=$((n + 1))
+repo=$tmp/repo$n
+git init -q -b main "$repo"
+putn AGENTS.md 20000
+putn sub/AGENTS.md 12768
+lint staged
+want ds-chain-first-commit 1
+has ds-chain-first-commit 'sub/AGENTS.md:1: doc-size (error):'
+fixture
+putn AGENTS.md 1000
+putn sub/AGENTS.md 31000
+commit
+putn AGENTS.md 2000
+(cd "$repo/sub" && sh "$lint_sh" staged) >"$tmp/out" 2>"$tmp/err"
+rc=$?
+want ds-chain-subfolder 1
+has ds-chain-subfolder 'sub/AGENTS.md:1: doc-size (error):'
+# A chain at warn level never refuses.
+fixture
+install 'doc-size warn AGENTS.md */AGENTS.md'
+putn AGENTS.md 20000
+putn sub/AGENTS.md 20000
+lint staged
+want ds-chain-warn 0
+has ds-chain-warn 'sub/AGENTS.md:1: doc-size (warn):'
+# CLAUDE.md and other docs are measured alone: a CLAUDE.md beside AGENTS.md doesn't add to its chain.
+fixture
+putn AGENTS.md 30000
+putn CLAUDE.md 30000
+lint staged
+want ds-claude-alone 0
+lacks ds-claude-alone 'doc-size (error)'
+has ds-claude-alone 'AGENTS.md:1: doc-size (warn):'
+has ds-claude-alone 'CLAUDE.md:1: doc-size (warn):'
+
+# --- doc-size in diff mode: the head side's blob against the base side git diff used ---
+fixture
+putn AGENTS.md 150000
+commit
+git -C "$repo" push -q origin feat:main
+git -C "$repo" fetch -q origin
+git -C "$repo" switch -q -c next
+putn AGENTS.md 100000
+commit
+lint diff origin/main...HEAD
+want ds-diff-shrink 0
+lacks ds-diff-shrink 'doc-size'
+putn AGENTS.md 150001
+commit
+lint diff origin/main...HEAD
+want ds-diff-grow 1
+has ds-diff-grow 'AGENTS.md:1: doc-size (error):'
+lint diff origin/main..HEAD
+want ds-diff-twodots 1
+has ds-diff-twodots 'AGENTS.md:1: doc-size (error):'
+lint diff HEAD~1
+want ds-diff-single 1
+has ds-diff-single 'AGENTS.md:1: doc-size (error):'
+lint diff HEAD
+want ds-diff-clean-worktree 0
+lacks ds-diff-clean-worktree 'doc-size'
+# A single revision is compared with the working tree.
+bytes 160000 >"$repo/AGENTS.md"
+lint diff HEAD
+want ds-diff-worktree 1
+has ds-diff-worktree '160000 bytes'
+bytes 140000 >"$repo/AGENTS.md"
+lint diff HEAD
+want ds-diff-worktree-shrink 0
+lacks ds-diff-worktree-shrink 'doc-size'
+git -C "$repo" checkout -q AGENTS.md
+# `A...B` compares with the merge base, so a doc that only the base side grew is not the branch's growth.
+fixture
+put topic.txt 'x\n'
+commit
+rm -rf "$tmp/pub"
+git clone -q "$tmp/origin.git" "$tmp/pub"
+bytes 40000 >"$tmp/pub/CLAUDE.md"
+git -C "$tmp/pub" add -A
+git -C "$tmp/pub" commit -q -m big
+git -C "$tmp/pub" push -q origin main
+git -C "$repo" fetch -q origin
+lint diff origin/main...HEAD
+want ds-diff-merge-base 0
+lacks ds-diff-merge-base 'doc-size'
+# A chain through the range: a nested file's chain grows when the root does.
+fixture
+putn AGENTS.md 1000
+putn sub/AGENTS.md 31000
+commit
+git -C "$repo" push -q origin feat:main
+git -C "$repo" fetch -q origin
+putn AGENTS.md 2000
+commit
+lint diff origin/main...HEAD
+want ds-diff-chain 1
+has ds-diff-chain 'sub/AGENTS.md:1: doc-size (error):'
+lint diff origin/main
+want ds-diff-chain-single 1
+has ds-diff-chain-single 'sub/AGENTS.md:1: doc-size (error):'
+bytes 2500 >"$repo/AGENTS.md"
+lint diff origin/main
+want ds-diff-chain-worktree 1
+has ds-diff-chain-worktree 'sub/AGENTS.md:1: doc-size (error):'
+git -C "$repo" checkout -q AGENTS.md
+lint diff 'nonexistent...HEAD'
+want ds-diff-bad-range 2
+
+# --- doc-size in hook mode: the file on disk against HEAD ---
+fixture
+putn AGENTS.md 40000
+commit
+bytes 40010 >"$repo/AGENTS.md"
+hook "$(hjson Write "$repo/AGENTS.md" "$repo" "$(bytes 40010)")"
+want ds-hook-grow 0
+hdec ds-hook-grow block
+hreason ds-hook-grow 'AGENTS.md:1: doc-size (error):'
+bytes 39000 >"$repo/AGENTS.md"
+hook "$(hjson Write "$repo/AGENTS.md" "$repo" "$(bytes 39000)")"
+silent ds-hook-shrink
+bytes 40000 | tr x y >"$repo/AGENTS.md"
+hook "$(hjson Write "$repo/AGENTS.md" "$repo" "$(bytes 40000 | tr x y)")"
+silent ds-hook-same
+# An edit that takes a doc to 24 KiB is context only.
+fixture
+printf 'x\n' >"$repo/docs.md"
+git -C "$repo" add -A
+commit
+bytes 24576 >"$repo/docs.md"
+hook "$(hjson Write "$repo/docs.md" "$repo" "$(bytes 24576)")"
+want ds-hook-24k 0
+hdec ds-hook-24k none
+hctx ds-hook-24k 'docs.md:1: doc-size (warn):'
+bytes 24575 >"$repo/docs.md"
+hook "$(hjson Write "$repo/docs.md" "$repo" "$(bytes 24575)")"
+silent ds-hook-24575
+# An untracked file is measured from 0, and so is one in a repo with no commit; a subfolder's file gets its repo-relative path.
+fixture
+mkdir -p "$repo/sub"
+bytes 33000 >"$repo/sub/CLAUDE.md"
+hook "$(hjson Write "$repo/sub/CLAUDE.md" "$repo/sub" "$(bytes 33000)")"
+hdec ds-hook-untracked block
+hreason ds-hook-untracked 'sub/CLAUDE.md:1: doc-size (error):'
+n=$((n + 1))
+repo=$tmp/repo$n
+git init -q -b main "$repo"
+bytes 33000 >"$repo/CLAUDE.md"
+hook "$(hjson Write "$repo/CLAUDE.md" "$repo" "$(bytes 33000)")"
+hdec ds-hook-no-commit block
+# A file outside git is measured alone.
+mkdir -p "$tmp/outside/sub"
+bytes 33000 >"$tmp/outside/sub/CLAUDE.md"
+hook "$(hjson Write "$tmp/outside/sub/CLAUDE.md" "$tmp/outside" "$(bytes 33000)")"
+hdec ds-hook-outside block
+hreason ds-hook-outside 'sub/CLAUDE.md:1: doc-size (error):'
+rm -f "$tmp/outside/sub/CLAUDE.md"
+# An ignored file stays silent, and so does a symlink.
+fixture
+printf 'big.md\n' >"$repo/.gitignore"
+bytes 40000 >"$repo/big.md"
+hook "$(hjson Write "$repo/big.md" "$repo" "$(bytes 40000)")"
+silent ds-hook-ignored
+bytes 40000 >"$repo/real.txt"
+ln -s real.txt "$repo/CLAUDE.md"
+hook "$(hjson Write "$repo/CLAUDE.md" "$repo" "$(bytes 40000)")"
+silent ds-hook-symlink
+# A nested AGENTS.md edit counts the chain, the root on disk included.
+fixture
+putn AGENTS.md 1000
+putn sub/AGENTS.md 31000
+commit
+bytes 31000 | tr x y >"$repo/sub/AGENTS.md"
+hook "$(hjson Write "$repo/sub/AGENTS.md" "$repo" "$(bytes 31000 | tr x y)")"
+silent ds-hook-chain
+bytes 31500 >"$repo/sub/AGENTS.md"
+hook "$(hjson Write "$repo/sub/AGENTS.md" "$repo" "$(bytes 31500)")"
+hdec ds-hook-chain-warn none
+hctx ds-hook-chain-warn 'sub/AGENTS.md:1: doc-size (warn):'
+bytes 32000 >"$repo/sub/AGENTS.md"
+hook "$(hjson Write "$repo/sub/AGENTS.md" "$repo" "$(bytes 32000)")"
+hdec ds-hook-chain-grown block
+hreason ds-hook-chain-grown 'sub/AGENTS.md:1: doc-size (error):'
+# Editing the root pushes the nested chain over.
+bytes 31000 >"$repo/sub/AGENTS.md"
+bytes 2000 >"$repo/AGENTS.md"
+hook "$(hjson Write "$repo/AGENTS.md" "$repo" "$(bytes 2000)")"
+hdec ds-hook-chain-root block
+hreason ds-hook-chain-root 'sub/AGENTS.md:1: doc-size (error):'
+# The skip and off lines apply to the hook as well.
+install 'doc-size off'
+hook "$(hjson Write "$repo/AGENTS.md" "$repo" "$(bytes 2000)")"
+silent ds-hook-off
+
+# An edit of nothing but blank lines adds no line to lint and still grows the doc.
+fixture
+putn CLAUDE.md 40000
+commit
+{ bytes 40000; printf '\n\n\n\n'; } >"$repo/CLAUDE.md"
+hook "$(jq -cn --arg f "$repo/CLAUDE.md" --arg c "$repo" '{tool_name: "Edit", cwd: $c, tool_input: {file_path: $f, old_string: "x", new_string: "\n\n\n\n"}}')"
+hdec ds-hook-blank-lines block
+hreason ds-hook-blank-lines 'CLAUDE.md:1: doc-size (error):'
+
+# --- doc-size in check mode: the working tree against nothing, so every doc at 24 KiB or more is listed ---
+fixture
+putn CLAUDE.md 40000
+putn docs/a.md 30000
+putn docs/small.md 100
+putn AGENTS.md 20000
+putn sub/AGENTS.md 14000
+commit
+lint check
+want ds-check 0
+has ds-check 'scan:'
+has ds-check 'CLAUDE.md:1: doc-size (error):'
+has ds-check 'docs/a.md:1: doc-size (warn):'
+has ds-check 'sub/AGENTS.md:1: doc-size (error):'
+lacks ds-check 'docs/small.md'
+has ds-check 'scan doc-size: 3 hit(s)'
+# The working tree counts, not the index: an edit that was never staged, and a file that shrank.
+bytes 50000 >"$repo/docs/small.md"
+bytes 100 >"$repo/CLAUDE.md"
+lint check
+has ds-check-worktree 'docs/small.md:1: doc-size (warn):'
+lacks ds-check-worktree 'CLAUDE.md:1:'
+git -C "$repo" checkout -q docs/small.md CLAUDE.md
+lint check --only doc-size
+want ds-check-only 0
+has ds-check-only 'scan doc-size: 3 hit(s)'
+lint check --only conflict-marker
+want ds-check-only-other 0
+has ds-check-only-other 'scan: no hits'
+lacks ds-check-only-other 'doc-size'
+# A case that names doc-size can't work (a case is one line): it fails with a reason, hit or miss.
+fixture
+proj "$CBAN"
+cases 'hit doc-size CLAUDE.md anything' 'miss doc-size CLAUDE.md anything'
+lint check
+want ds-case 1
+has ds-case 'case FAIL 1: hit doc-size CLAUDE.md anything'
+has ds-case 'case FAIL 2: miss doc-size CLAUDE.md anything'
+has ds-case 'measures a whole file'
+
 # --- portability: the same checks under the other awks that are installed ---
 portable() {
 	name=$1
@@ -1867,6 +2497,8 @@ ban br error * 'a(' -- x"
 	put a.py 'BAN\nBAN OK\nx = 1  # MARK\ny = 2\n'
 	put m.txt '%s HEAD\n' "$(mk LLLLLLL)"
 	put i.txt 'a\342\200\213b\nnb\302\240\n'
+	putn CLAUDE.md 33000
+	putn sub/AGENTS.md 32800
 	PATH=$tmp/awk-$name:$PATH lint staged
 	[ -s "$tmp/awk-$name/ran" ] || {
 		echo "FAIL (awk-$name): the stand-in awk never ran"
@@ -1880,7 +2512,9 @@ ban br error * 'a(' -- x"
 	has "awk-$name" 'i.txt:1: invisible-char (error)'
 	lacks "awk-$name" 'i.txt:2:'
 	ehas "awk-$name" 'invalid regular expression'
-	has "awk-$name" 'lint: 4 error(s), 0 warning(s)'
+	has "awk-$name" 'CLAUDE.md:1: doc-size (error)'
+	has "awk-$name" 'sub/AGENTS.md:1: doc-size (error)'
+	has "awk-$name" 'lint: 6 error(s), 0 warning(s)'
 	# check runs the cases and the scan under it too (the invalid regex above is a malformed config line: exit 1).
 	mkdir -p "$repo/.github/claude-ship"
 	printf '%s\n' 'hit t a.py BAN' 'miss t a.py BAN OK' 'hit c a.py x = 1  # MARK' 'miss c a.py MARK' >"$repo/.github/claude-ship/lint-tests"
@@ -1889,6 +2523,7 @@ ban br error * 'a(' -- x"
 	has "awk-$name-check" 'cases: 4 passed, 0 failed'
 	has "awk-$name-check" 'a.py:1: t (error)'
 	has "awk-$name-check" 'scan t: 1 hit(s)'
+	has "awk-$name-check" 'scan doc-size: 2 hit(s)'
 	ehas "awk-$name-check" 'invalid regular expression'
 	# hook mode runs two awk programs of its own (the candidate lines, then the hits).
 	printf 'x;\n%s\n' "$dbg" >"$repo/h.js"

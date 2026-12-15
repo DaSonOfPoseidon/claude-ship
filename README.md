@@ -442,7 +442,7 @@ the server-side backstop. The design notes behind each check are in [`docs/gate.
 
 `hooks/lint.sh` checks the lines a diff adds for the slips agents leave behind (conflict markers, invisible
 characters, and the rules you write), with a message that says what to do instead. It checks only added lines, so
-existing code never fails. The git `pre-commit` stub runs it on every commit Claude makes and refuses the commit on an
+existing code never fails (one rule, `doc-size` below, measures a whole doc, but only reports a change that made it bigger). The git `pre-commit` stub runs it on every commit Claude makes and refuses the commit on an
 error-level hit (below); the commands work from a shell too.
 
 ```sh
@@ -487,9 +487,37 @@ skip <glob> ...
   and is skipped, so a typo doesn't lock every repo.
 - Comment text depends on the file's extension and is approximate: `#` for sh, py, rb, yaml, toml and the like, `//` and
   `/* */` lines for the C family, `--` for sql, lua and hs. Other extensions (md included) have no comments.
-- Two rules are coded, with a level only: `conflict-marker` (`<<<<<<<` alone or followed by a space, `>>>>>>> ` and
-  `||||||| ` at the start of a line, and a bare `=======` only when the file also adds a `<<<<<<<`) and
-  `invisible-char` (zero-width and bidi-control characters, and a byte order mark anywhere but the start of the file).
+- Three rules are coded, with a level only: `conflict-marker` (`<<<<<<<` alone or followed by a space, `>>>>>>> ` and
+  `||||||| ` at the start of a line, and a bare `=======` only when the file also adds a `<<<<<<<`),
+  `invisible-char` (zero-width and bidi-control characters, and a byte order mark anywhere but the start of the file) and
+  `doc-size` (below).
+
+**Doc size.** A doc loads whole into every session that reads it, and Codex stops reading `AGENTS.md` files at 32 KiB in
+total, so `doc-size` measures the whole file, in bytes, after the change: a doc that **reaches 24576 bytes** (24 KiB) is a
+warning, and one that **reaches 32768** (32 KiB) is an error where the level is `error`. The defaults are `doc-size warn *.md`,
+then `doc-size error AGENTS.md */AGENTS.md CLAUDE.md */CLAUDE.md` (the last matching line wins, and a path no line
+matches is off), so a repo changes it like any rule (`doc-size error docs/*.md`, `doc-size off docs/archive/*`, a `skip` line).
+
+| Size after the change | level `error` | `warn` | `off` |
+|---|---|---|---|
+| under 24576 | nothing | nothing | nothing |
+| 24576 to 32767 | warn | warn | nothing |
+| 32768 or more | error | warn | nothing |
+
+- **Growth only.** It reports a file only when the change makes the measured size bigger than before. Trimming a 150 KB
+  `AGENTS.md` to 100 KB passes (it is still over, and the lint says nothing); one more byte is refused; rewriting at the same size
+  passes. A new file grew from 0, and a renamed one counts as new (the lint runs with `--no-renames`).
+- **`AGENTS.md` is a chain.** The measure is the sum of every `AGENTS.md` from the repo root down to the file's folder, which is
+  what Codex counts, so a change to one `AGENTS.md` can push the chain of a deeper, unchanged one over (that deeper file is reported).
+  A sibling folder's `AGENTS.md` is not in the chain, and text moved from the root into a nested file leaves the chain the same
+  size, so it isn't reported. `CLAUDE.md` and every other doc are measured alone (`@` imports are not followed).
+- **The message** names the size in bytes, the limit it reached, whether it is a chain, and the way out: move text to a nested
+  `AGENTS.md` or to a doc that is read on demand. One hit per file, on line 1.
+- **Sizes** are git's blobs: `staged` measures the index (never the working tree's file) against `HEAD`, `diff <range>` the head
+  side against the side `git diff` used (`A...B` is the merge base), `hook` the file on disk against `HEAD` (0 for an untracked
+  file), and `check` the working tree against nothing, so its scan lists every doc of 24 KiB or more. A symlink counts as its own
+  few bytes, and the hook ignores one.
+- A case in `lint-tests` can't name `doc-size`: a case is one line of text, and the rule needs a whole file. It fails with a reason.
 
 There are no inline disable comments: an exception is a path glob in a config file.
 
@@ -504,8 +532,9 @@ a candidate before it is merged.
   passes when the rule reports on the line, a `miss` when it doesn't. Each failure prints as `case FAIL <line>: <case>`,
   with the reason, then `cases: <n> passed, <n> failed`. A case whose path a `skip` line covers can't run and fails.
   The grammar is in the header of `hooks/lint-rules`; this repo's own cases are in `.github/claude-ship/lint-tests`, and
-  `tests/lint.sh` runs them.
-- **Scan.** Every tracked file of the working tree is then linted as if all its lines were added. The hits print under
+  `tests/lint.sh` runs them. `doc-size` can't have a case (it measures a whole file): such a line fails.
+- **Scan.** Every tracked file of the working tree is then linted as if all its lines were added (and every doc of 24 KiB or
+  more is listed for `doc-size`). The hits print under
   `scan:` as usual, followed by one `scan <rule>: <n> hit(s)` line per rule (`scan: no hits` when there are none). That is
   the false-positive evidence for a new rule: scan hits never fail the check.
 - **Exit.** 0 when every case passed. 1 when a case failed, a case line is malformed or names a rule the config doesn't
@@ -544,6 +573,7 @@ Each hit's message says what to do instead.
 |---|---|---|
 | `conflict-marker` | error | `<<<<<<<` (with or without a label), `>>>>>>> ` and `||||||| ` at the start of a line (coded rule, see above) |
 | `invisible-char` | error | zero-width, bidi-control and mid-file byte-order-mark characters (coded rule) |
+| `doc-size` | warn for `*.md`, error for `AGENTS.md` and `CLAUDE.md` | a doc that grows to 24 KiB or more (an error from 32 KiB at the `error` level); growth only, an `AGENTS.md` as its chain (coded rule, see Doc size above) |
 | `debug-leftover` | error | js/ts `debugger`; py `breakpoint()`, `pdb.set_trace(`, `import pdb`/`ipdb`; rb `binding.pry`, `binding.irb`, `byebug`; rs `dbg!(`. A line that is only a comment isn't flagged, and neither is a hit in a trailing comment (`breakpoint()  # note` is still a hit) or inside a quoted string. Approximate: the linter counts the quotes before the hit (double quotes only in rs), so an escaped quote or mixed quoting can miscount, a line with a quoted mention and a real statement is exempt, and a comment leader inside a string before a real hit (`"a # b"; breakpoint()`) hides it |
 | `placeholder` | error | comments such as `... rest of the code`, `existing code here`/`unchanged`, `TODO implement`, `your code here`, `implementation goes here` |
 | `narration` | warn | comments that start with `Added`, `Changed`, `Updated`, `Modified`, `Removed`, `Fixed`, `Moved`, `Renamed`, `Replaced`, `Refactored` or `New:`, or say `as requested` / `per your request` |

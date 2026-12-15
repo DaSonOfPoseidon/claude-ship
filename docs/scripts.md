@@ -835,7 +835,31 @@ built-in defaults and the grammar reference. The design choices:
   between hunks or submodule lines). Line numbers come from the `@@ … +c,d @@` headers, and the counts decide where a hunk ends, so an
   added line that reads `+++ b/x` or `@@` is content. Existing code never fails a commit, so a rule can be adopted
   without a cleanup; renames count as adds (`--no-renames`), so a moved file is linted whole. Binary files have no
-  hunks, and deleted files are filtered out.
+  hunks, and deleted files are filtered out (`doc-size` is the exception to "added lines only", below).
+- **`doc-size` is the one rule that reads a whole file.** Everything else looks at added lines; this one measures a doc's
+  size in bytes after the change and reports it only when that is bigger than before and 24576 or more (an error from 32768, at
+  the `error` level), with line 1 and one hit per file. It goes through the same `effective()`, `skipped_by()` and `hit()` as
+  the other coded rules, so levels, `skip`, `--only`, the hook's JSON, the summary and the exit codes have no second copy.
+  The shell writes the sizes as one more input of the awk program (`$t/docs`, read after the two passes over the diff):
+  `D before after path` for each changed file, and `B size path` / `F size path` for the `AGENTS.md` files of the tree before
+  and after, which awk reads at `END`. The sizes are blob sizes from one `git cat-file --batch-check` over the shas of
+  `git diff --raw -z --no-abbrev` (the same options as the line diff, so a commit with no `.md` costs one more `git diff` and
+  nothing per file; a path is never quoted, since `-z` and then `tr` give raw names, and one with a newline is not measured).
+  Before: `HEAD` (0 with no commit, or for a new file); for a range, the side `git diff` used. After: the index for `staged`,
+  the head side's blob for a range, and, where the change is the working tree (a range's single revision, `check`, `hook`),
+  the file on disk (`wc -c`; a symlink is `readlink`'s text, which is what git stores). `check` has no before, so its scan
+  lists every doc over 24 KiB. **Growth only** keeps an old oversize doc quiet: the lint never asks whether a file is big,
+  only whether the change made it bigger. **The chain** (`AGENTS.md` at the root and in every folder down to the file's) is
+  summed in awk from the two listings, which the shell makes only when an `AGENTS.md` changed (`git ls-tree -r -l` of the
+  base and head sides, `git ls-files -s` of the index for `staged`, the tracked files sized on disk for the working tree);
+  the changed files' own `D` sizes win over the listings, so a listing that couldn't be read (a range git can't resolve) only
+  loses the unchanged chain members, never the changed file. Every `AGENTS.md` whose chain contains a changed one is
+  measured, before and after, so the growth of a root can report a deeper, unchanged file; a deleted file isn't reported
+  (it can't grow). A renamed doc is a new one (`--no-renames`). The hook measures the edited file on disk against `HEAD`, so
+  it keeps reporting an oversize doc that grew until it is committed or trimmed (a PostToolUse hook doesn't know the
+  size before the edit), and it goes on even when the edit added no line to lint, since an edit of blank lines grows a doc
+  too; a symlink is not measured (the file it names is, when it is edited, and the link's own blob is a few bytes). A
+  `hit` or `miss` case in `lint-tests` that names `doc-size` fails with a reason: a case is one line.
 - **The default branch's project file.** The project layer is read with `git show` from `origin/HEAD` (else
   `origin/main`, `origin/master`, `HEAD`), not from the checkout: a branch that edits `.github/claude-ship/lint` changes
   nothing until it is merged. The refs are local (no network call), so a stale fetch lints with the old file; the
