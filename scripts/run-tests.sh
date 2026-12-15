@@ -25,24 +25,34 @@ esac
 out=$(mktemp -d) || exit 2
 trap 'rm -rf "$out"' EXIT
 export out
-# A file counts as passed only when it left an `ok` marker, so one that never ran or was killed counts as failed.
-printf '%s\0' "$@" | xargs -0 -n 1 -P "$jobs" sh -c '
-	name=$(printf %s "$1" | tr / +)
-	if sh "$1" >"$out/$name.log" 2>&1; then
-		: >"$out/$name.ok"
-		echo "ok    $1"
+# Not POSIX, but GNU, busybox and BSD xargs all have them.
+printf 'x\0' | xargs -0 -n 1 -P 2 true 2>/dev/null || {
+	echo "run-tests: needs an xargs with -0 and -P" >&2
+	exit 2
+}
+# A file's log and `ok` marker are named by its place in the list, so no two share them. It counts as passed only when it left
+# its marker, so one that never ran or was killed counts as failed.
+i=0
+for t in "$@"; do
+	i=$((i + 1))
+	printf '%s\0%s\0' "$i" "$t"
+done | xargs -0 -n 2 -P "$jobs" sh -c '
+	if sh "$2" >"$out/$1.log" 2>&1; then
+		: >"$out/$1.ok"
+		echo "ok    $2"
 	else
-		echo "FAIL  $1"
+		echo "FAIL  $2"
 	fi
 ' sh
 failed=0
+i=0
 for t in "$@"; do
-	name=$(printf %s "$t" | tr / +)
-	[ -e "$out/$name.ok" ] && continue
+	i=$((i + 1))
+	[ -e "$out/$i.ok" ] && continue
 	failed=$((failed + 1))
 	echo
 	echo "== $t failed"
-	cat "$out/$name.log" 2>/dev/null
+	cat "$out/$i.log" 2>/dev/null
 done
 [ "$failed" = 0 ] || {
 	echo "run-tests: $failed of $# failed" >&2
