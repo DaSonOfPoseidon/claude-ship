@@ -1015,6 +1015,13 @@ dropped weren't removed.` (exit unchanged). The user's own files (`hooks/no-attr
 name main never had) are never touched; one that shares a name main once had would already have been overwritten by an
 earlier install.
 
+## `scripts/run-tests.sh`
+
+Runs every `tests/*.sh`, or the files named, several at a time (`TEST_JOBS`, by default one per core), and prints the output
+of those that fail. CI and this repo's `checks:` both call it, so they run the same thing. A test must therefore not share state
+with another: its files go in its own `mktemp -d`. Keep one file under about a minute, since the slowest one sets the total.
+Tests: `tests/run-tests.sh`.
+
 ## `scripts/fetch-shfmt.sh`
 
 `scripts/fetch-shfmt.sh <dest-file>` installs shfmt v3.14.1, the shell parser the gate's tamper check uses (#135),
