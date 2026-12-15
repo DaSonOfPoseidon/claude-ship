@@ -159,7 +159,7 @@ call when each has a literal value that is no option; any other word before `api
 dynamic value (`-R $r`) makes it no `gh api` call for the tree, so the text scan decides, and it blocks (`api_global`).
 A write that names `{owner}/{repo}` goes to whichever repo gh finds where it runs, so the opt-in lookup also asks the
 directory of every `cd` the tree shows, whether or not the command is a push (a `cd` that is not one literal path blocks).
-`tests/gate-api.sh` and `tests/gate-push.sh` cover it.
+`tests/gate-api.sh` and `tests/gate-push-shape.sh` cover it.
 
 `git` and `gh` may be named by a path (`/usr/bin/git`, `./gh`), so `/` counts as a word boundary before them in the text
 checks; `.`, `_` and `-` don't (`.git/`, `my-gh`).

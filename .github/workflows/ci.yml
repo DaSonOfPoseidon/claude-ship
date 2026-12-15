@@ -22,7 +22,7 @@ jobs:
         # Where install.sh puts it, so the gate's tests find the parser (claude-ship #135).
         run: mkdir -p "$HOME/.claude/bin" && sh scripts/fetch-shfmt.sh "$HOME/.claude/bin/shfmt"
       - name: tests
-        run: for t in tests/*.sh; do sh "$t" || exit 1; done
+        run: sh scripts/run-tests.sh
       - name: actionlint
         uses: docker://rhysd/actionlint:1.7.7
         with:

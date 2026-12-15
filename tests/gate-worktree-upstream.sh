@@ -2,7 +2,7 @@
 # Pins claude-ship #349: a canonical push from a linked worktree whose branch tracks origin/main (the default for
 # `git worktree add -b <branch> <dir> origin/main`) is reviewed like any other, and the pass lands in the repository's common
 # directory, where the pre-push check reads it. The refusals #349 blamed on that upstream came from compound commands
-# (`git status && git push`), which the gate now blocks up front (tests/gate-push.sh). The reviewer, gh and the fetch are fakes.
+# (`git status && git push`), which the gate now blocks up front (tests/gate-push-compound.sh). The reviewer, gh and the fetch are fakes.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 . "$root/tests/lib/shfmt.sh"
