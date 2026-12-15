@@ -3,7 +3,10 @@
 #
 # Hygiene lint for added lines: `lint.sh staged [--only <rule>] [--remote]`, `lint.sh diff <range>`, `lint.sh rules
 # <path>` or `lint.sh check [--only <rule>]`. Only lines a diff adds are checked (git diff -U0 of the index against
-# HEAD, or of a range such as origin/main...HEAD), so code that is already there never fails. `--only` reports one rule and ignores the others.
+# HEAD, or of a range such as origin/main...HEAD), so code that is already there never fails; the one exception is the
+# coded rule `doc-size`, which measures a whole file in bytes after the change (an AGENTS.md as the chain of AGENTS.md
+# files down to it) and reports it only when the change made it bigger and it is then 24576 bytes or more (see
+# hooks/lint-rules). `--only` reports one rule and ignores the others.
 # `--remote` reads the project file from GitHub's default branch first, falling back to the local refs below with a note
 # on stderr (the git hook stubs pass it for Claude's commits). Each hit prints as `path:line: rule (error|warn): what to do instead`, the line, and a
 # summary. Exit 0: clean or warnings only. 1: an error-level hit. 2: couldn't lint (usage, git or awk failed), which
@@ -323,9 +326,178 @@ EOF
 	else
 		gitd "$2" -- >"$t/diff" || die "git diff failed"
 	fi
-	# Nothing added or removed: nothing to lint. check still runs its cases.
-	[ -s "$t/diff" ] || [ "$mode" = check ] || exit 0
+	# Nothing added or removed: nothing to lint. check still runs its cases, and hook goes on, since an edit of nothing but
+	# blank lines adds no candidate line and still makes a doc bigger.
+	[ -s "$t/diff" ] || [ "$mode" = check ] || [ "$mode" = hook ] || exit 0
 	cp "$t/diff" "$t/diff2" || die "can't copy the diff"
+
+	# --- the sizes doc-size reads: records `D before after path` (a changed file), `B size path` and `F size path` (the
+	# AGENTS.md files of the tree before and after, for the chains), one per line, as lint.awk's last input. Sizes are
+	# bytes from git's own blobs (`cat-file --batch-check`), never the working tree's file, except where the change is
+	# the working tree (hook, check, a range's single revision): see docs/scripts.md. A tab in a path is fine: it is the
+	# last field. A path with a newline is not measured. ---
+	: >"$t/docs"
+	TAB=$(printf '\t')
+	top=
+	[ -z "$in_git" ] || top=$(git rev-parse --show-toplevel) || die "can't find the top of the working tree"
+	# wt_size <file>: the bytes of a working-tree file; a symlink is its own text, as git stores it; 0 when it isn't there.
+	wt_size() {
+		if [ -L "$1" ]; then
+			wl=$(readlink "$1" 2>/dev/null) || wl=
+			printf '%s' "$wl" | wc -c | tr -d ' '
+		elif [ -f "$1" ]; then
+			wc -c <"$1" | tr -d ' '
+		else
+			echo 0
+		fi
+	}
+	# docs_tree <tag> <tree-ish>: the AGENTS.md blobs of a commit or tree.
+	docs_tree() {
+		git -c core.quotePath=false ls-tree -r -l -z --full-tree "$2" 2>/dev/null | tr '\0' '\n' | awk -v tag="$1" '
+			{
+				i = index($0, "\t")
+				if (i == 0) next
+				p = substr($0, i + 1)
+				if (p != "AGENTS.md" && substr(p, length(p) - 9) != "/AGENTS.md") next
+				if (split(substr($0, 1, i - 1), f, " ") != 4 || f[2] != "blob") next
+				printf "%s\t%s\t%s\n", tag, f[4], p
+			}' >>"$t/docs"
+	}
+	# docs_wt_agents: F records for the tracked AGENTS.md files, sized from the working tree.
+	docs_wt_agents() {
+		git ls-files -z --full-name -- ':(top)AGENTS.md' ':(top,glob)**/AGENTS.md' 2>/dev/null | tr '\0' '\n' >"$t/wtl"
+		while IFS= read -r wp; do
+			[ -n "$wp" ] || continue
+			printf 'F\t%s\t%s\n' "$(wt_size "$top/$wp")" "$wp" >>"$t/docs"
+		done <"$t/wtl"
+	}
+	# docs_join: $t/pre (D oldsha newsha path, F sha path) and the sizes of those blobs become records; a D with no blob on
+	# the new side is the working tree's, left to the caller in $t/wt.
+	docs_join() {
+		awk -F'\t' '$1 == "D" { print $2; print $3 } $1 == "F" { print $2 }' "$t/pre" | grep -E '^[0-9a-f]+$' | sort -u >"$t/shas"
+		git cat-file --batch-check='%(objectname) %(objectsize)' <"$t/shas" >"$t/sizes" || die "git cat-file failed"
+		: >"$t/wt"
+		awk -v sizes="$t/sizes" -v out="$t/docs" -v wt="$t/wt" '
+			function zero(s) { return s ~ /^0+$/ }
+			FILENAME == sizes { if ($2 != "missing") size[$1] = $2 + 0; next }
+			{
+				k = substr($0, 1, 1)
+				r = substr($0, 3)
+				i = index(r, "\t")
+				if (i == 0) next
+				a = substr(r, 1, i - 1)
+				r = substr(r, i + 1)
+				if (k == "F") {
+					printf "F\t%d\t%s\n", size[a] + 0, r >> out
+					next
+				}
+				i = index(r, "\t")
+				if (i == 0) next
+				b = substr(r, 1, i - 1)
+				p = substr(r, i + 1)
+				before = zero(a) ? 0 : size[a] + 0
+				if (zero(b)) printf "W\t%d\t%s\n", before, p >> wt
+				else printf "D\t%d\t%d\t%s\n", before, size[b] + 0, p >> out
+			}' "$t/sizes" "$t/pre" || die "awk failed"
+		while IFS=$TAB read -r wk wb wp; do
+			[ "$wk" = W ] || continue
+			printf 'D\t%s\t%s\t%s\n' "$wb" "$(wt_size "$top/$wp")" "$wp" >>"$t/docs"
+		done <"$t/wt"
+	}
+	if [ "$mode" = hook ]; then
+		# The file as the edit left it, against HEAD (0 when untracked, in a repo with no commit or outside git). A symlink is
+		# only a name for another file: that file is measured when it is edited, and the link's own blob is a few bytes.
+		if [ ! -L "$hbase" ]; then
+			hb=0
+			hs=$(wt_size "$hbase")
+			if [ -n "$in_git" ] && git rev-parse --verify -q 'HEAD^{commit}' >/dev/null 2>&1; then
+				hb=$(git cat-file -s "HEAD:$hrel" 2>/dev/null) || hb=0
+			fi
+			printf 'D\t%s\t%s\t%s\n' "$hb" "$hs" "$hrel" >>"$t/docs"
+			if [ -n "$in_git" ] && [ "$hbase" = AGENTS.md ]; then
+				git rev-parse --verify -q 'HEAD^{commit}' >/dev/null 2>&1 && docs_tree B HEAD
+				docs_wt_agents
+				# An ancestor's AGENTS.md that git doesn't track yet is still on disk, and Codex reads it.
+				hd=${hrel%/*}
+				while [ "$hd" != "$hrel" ] && [ -n "$hd" ]; do
+					[ -f "$top/$hd/AGENTS.md" ] && printf 'F\t%s\t%s\n' "$(wt_size "$top/$hd/AGENTS.md")" "$hd/AGENTS.md" >>"$t/docs"
+					case $hd in
+					*/*) hd=${hd%/*} ;;
+					*) hd= ;;
+					esac
+				done
+				[ ! -f "$top/AGENTS.md" ] || printf 'F\t%s\t%s\n' "$(wt_size "$top/AGENTS.md")" AGENTS.md >>"$t/docs"
+			fi
+		fi
+	else
+		# The raw diff (the same options as the lines') says each changed file's old and new blob.
+		case $mode in
+		staged) gitd --raw -z --no-abbrev --cached "$base" -- >"$t/raw0" || die "git diff failed" ;;
+		check) gitd --raw -z --no-abbrev "$base" -- >"$t/raw0" || die "git diff failed" ;;
+		*) gitd --raw -z --no-abbrev "$2" -- >"$t/raw0" || die "git diff failed" ;;
+		esac
+		tr '\0' '\n' <"$t/raw0" | awk '
+			/^:[0-7]+ [0-7]+ [0-9a-f]+ [0-9a-f]+ [A-Z]$/ {
+				split($0, f, " ")
+				have = (f[2] != ":160000" && f[2] != "160000")
+				os = f[3]
+				ns = f[4]
+				next
+			}
+			have {
+				printf "D\t%s\t%s\t%s\n", os, ns, $0
+				have = 0
+			}' >"$t/pre" || die "awk failed"
+		# AGENTS.md chains need the whole set of them (one changing can push another's chain over), so the trees are listed
+		# only when one changed. check lists no tree: it measures every tracked file already, from nothing.
+		if [ "$mode" != check ] && grep -Eq "(/|$TAB)AGENTS\\.md\$" "$t/pre" 2>/dev/null; then
+			bt=
+			hw=
+			case $mode in
+			staged)
+				bt=$base
+				git ls-files -s -z --full-name -- ':(top)AGENTS.md' ':(top,glob)**/AGENTS.md' 2>/dev/null | tr '\0' '\n' |
+					awk '{ i = index($0, "\t"); if (i > 0 && split(substr($0, 1, i - 1), f, " ") == 3 && f[3] == 0 && f[1] != 160000) printf "F\t%s\t%s\n", f[2], substr($0, i + 1) }' >>"$t/pre"
+				;;
+			*)
+				# The sides of a range, as git diff reads it: `A...B` is the merge base of the two against B, `A..B` is A against B,
+				# a single revision is against the working tree. An empty end is HEAD. One that can't be read: no chains.
+				case $2 in
+				*...*)
+					ra=${2%%...*}
+					rb=${2#*...}
+					[ -n "$ra" ] || ra=HEAD
+					[ -n "$rb" ] || rb=HEAD
+					bt=$(git merge-base "$ra" "$rb" 2>/dev/null) || bt=
+					hw=$rb
+					;;
+				*..*)
+					ra=${2%%..*}
+					rb=${2#*..}
+					[ -n "$ra" ] || ra=HEAD
+					[ -n "$rb" ] || rb=HEAD
+					bt=$ra
+					hw=$rb
+					;;
+				*) bt=$2 ;;
+				esac
+				if [ -n "$bt" ] && git rev-parse --verify -q "$bt^{tree}" >/dev/null 2>&1; then
+					if [ -z "$hw" ]; then
+						docs_wt_agents
+					elif git rev-parse --verify -q "$hw^{tree}" >/dev/null 2>&1; then
+						docs_tree F "$hw"
+					else
+						bt=
+					fi
+				else
+					bt=
+				fi
+				;;
+			esac
+			[ -z "$bt" ] || docs_tree B "$bt"
+		fi
+		docs_join
+	fi
 fi
 
 # --- the config layers, one stream: <layer>\t<line number>\t<text> ---
@@ -986,6 +1158,109 @@ function difline(   c, h, parts, np, o, w) {
 	}
 }
 
+# --- doc-size: the third coded rule, and the one that measures a whole file ---
+# The shell writes the sizes as the last input (see the block that makes $t/docs): `D<TAB>before<TAB>after<TAB>path` for a
+# changed file, `B<TAB>size<TAB>path` and `F<TAB>size<TAB>path` for the AGENTS.md files of the tree before and after the
+# change. A file is reported once, with line 1, when the change makes it bigger and it is then 24576 bytes or more
+# (error level: an error from 32768). An AGENTS.md is measured as a chain, the sum of the AGENTS.md files from the root
+# down to its folder, which is what Codex reads: B and F let one file's change be seen in a deeper, unchanged chain.
+function is_agents(p) {
+	return p == "AGENTS.md" || substr(p, length(p) - 9) == "/AGENTS.md"
+}
+function docrec(   k, r, i, a, b, p) {
+	k = substr($0, 1, 1)
+	r = substr($0, 3)
+	i = index(r, "\t")
+	if (i == 0) return
+	a = substr(r, 1, i - 1) + 0
+	r = substr(r, i + 1)
+	if (k == "D") {
+		i = index(r, "\t")
+		if (i == 0) return
+		b = substr(r, 1, i - 1) + 0
+		p = substr(r, i + 1)
+		if (!(p in dseen)) {
+			dseen[p] = 1
+			dpath[++nd] = p
+		}
+		db[p] = a
+		da[p] = b
+	} else if (k == "B" || k == "F") {
+		p = r
+		if (k == "B") lb[p] = a
+		else lf[p] = a
+	} else return
+	if (is_agents(p) && !(p in agseen)) {
+		agseen[p] = 1
+		agpath[++nag] = p
+	}
+}
+function ag_before(p) {
+	if (p in db) return db[p]
+	return (p in lb) ? lb[p] : 0
+}
+function ag_after(p) {
+	if (p in da) return da[p]
+	return (p in lf) ? lf[p] : 0
+}
+# doc_check: report path p, which was b bytes and is now a, when that is growth to 24576 or more. mem is the chain's
+# members ("" when the file stands alone).
+function doc_check(p, b, a, mem,   lim, lv, msg, what) {
+	if (a <= b || a < 24576) return
+	if (skipped_by(p)) return
+	effective("doc-size", p)
+	if (eff_level == "off") return
+	lim = 24576
+	lv = "warn"
+	if (a >= 32768) {
+		lim = 32768
+		if (eff_level == "error") lv = "error"
+	}
+	what = (mem == "") ? "this doc" : "the AGENTS.md chain " mem
+	if (lim == 24576) msg = sprintf("%s grew from %d to %d bytes, at or past the %d-byte (24 KiB) mark: a doc that big loads whole into every session", what, b, a, lim)
+	else msg = sprintf("%s grew from %d to %d bytes, at or past the %d-byte (32 KiB) limit", what, b, a, lim)
+	if (is_agents(p) && lim == 24576) msg = msg ", and Codex stops reading AGENTS.md files at 32 KiB in total"
+	else if (is_agents(p)) msg = msg ", where Codex stops reading AGENTS.md files (in total)"
+	msg = msg ". Move text to a nested AGENTS.md or to a doc that is read on demand"
+	path = p
+	ln = 1
+	split("", here)
+	hit("doc-size", lv, msg, sprintf("%d bytes (was %d)", a, b))
+}
+function docs_report(   i, j, p, n, dir, q, cb, ca, mem, nm, parts, acc) {
+	for (i = 1; i <= nd; i++) {
+		p = dpath[i]
+		if (!is_agents(p)) doc_check(p, db[p], da[p], "")
+	}
+	for (i = 1; i <= nag; i++) {
+		p = agpath[i]
+		if (ag_after(p) == 0) continue
+		dir = (p == "AGENTS.md") ? "" : substr(p, 1, length(p) - 10)
+		cb = 0
+		ca = 0
+		mem = ""
+		nm = 0
+		n = (dir == "") ? 0 : split(dir, parts, "/")
+		acc = ""
+		for (j = 0; j <= n; j++) {
+			if (j == 0) q = "AGENTS.md"
+			else {
+				if (j > 1) acc = acc "/"
+				acc = acc parts[j]
+				q = acc "/AGENTS.md"
+			}
+			cb += ag_before(q)
+			ca += ag_after(q)
+			if (ag_after(q) > 0) {
+				if (nm > 0) mem = mem " + "
+				mem = mem q
+				nm++
+			}
+		}
+		doc_check(p, cb, ca, (nm > 1) ? "(" mem ")" : "")
+	}
+}
+
 # --- cases (check mode) ---
 # caseline: $0 is one line of lint-tests, `hit|miss <rule> <path> <text>`: blank and `#` lines are skipped, the fields
 # are separated by single spaces and the text is the rest of the line, literal. A well-formed case becomes the
@@ -1052,6 +1327,7 @@ function report_cases(   k, why, np, nf, shown) {
 	for (k = 1; k <= cn; k++) {
 		why = cwhy[k]
 		if (why != "") why = "malformed: " why
+		else if (crule[k] == "doc-size") why = "doc-size measures a whole file, which a one-line case can't show"
 		else if (!(crule[k] in rseen)) why = "the config defines no rule " crule[k]
 		else if (!cran[ccid[k]]) why = "unrunnable: the path is skipped by a skip line or can't be linted"
 		else if (ckind[k] == "hit" && !chit[ccid[k], crule[k]]) why = "the rule did not report on it"
@@ -1101,6 +1377,7 @@ BEGIN {
 	SEP = "\034"
 	cfgf = ENVIRON["LINT_CFG"]
 	d1 = ENVIRON["LINT_D1"]
+	docf = ENVIRON["LINT_DOCS"]
 	m = ENVIRON["LINT_MODE"]
 	only = ENVIRON["LINT_ONLY"]
 	bom = "\357\273\277"
@@ -1119,6 +1396,10 @@ BEGIN {
 		next
 	}
 	if (!cfg_done) finish_cfg()
+	if (FILENAME == docf) {
+		docrec()
+		next
+	}
 	p2 = (FILENAME == d1) ? 1 : 2
 	if (p2 != pass) {
 		pass = p2
@@ -1135,6 +1416,7 @@ BEGIN {
 
 END {
 	if (!cfg_done) finish_cfg()
+	if (m != "rules" && m != "cases") docs_report()
 	if (m == "rules") report_rules()
 	else if (m == "cases") nerr = report_cases()
 	else if (m == "check") {
@@ -1153,10 +1435,11 @@ EOF
 
 LINT_CFG=$t/cfg
 LINT_D1=$t/diff
+LINT_DOCS=$t/docs
 LINT_STATUS=$t/status
 LINT_MODE=$mode
 LINT_ONLY=$only
-export LINT_CFG LINT_D1 LINT_STATUS LINT_MODE LINT_ONLY
+export LINT_CFG LINT_D1 LINT_DOCS LINT_STATUS LINT_MODE LINT_ONLY
 if [ "$mode" = rules ]; then
 	LINT_PATH=$2
 	export LINT_PATH
@@ -1175,7 +1458,7 @@ else
 		'' | *[!0-9]*) die "awk gave a bad status" ;;
 		esac
 	fi
-	awk -f "$t/lint.awk" "$t/cfg" "$t/diff" "$t/diff2" || die "awk failed"
+	awk -f "$t/lint.awk" "$t/cfg" "$t/diff" "$t/diff2" "$t/docs" || die "awk failed"
 fi
 [ -f "$t/status" ] || die "awk didn't finish"
 errs=$(cat "$t/status")

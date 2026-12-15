@@ -4,7 +4,8 @@
 # This file doubles as the reference for the grammar; README.md › Hygiene lint has the rest.
 #
 # Layers: this file, then the install's file, then the project's. A later layer wins, line by line.
-# Only lines a diff adds are checked, so existing code never fails. One directive per line; `#` starts a comment only
+# Only lines a diff adds are checked, so existing code never fails (the coded rule doc-size, below, reads a whole file's
+# size, but reports it only when the change made the file bigger). One directive per line; `#` starts a comment only
 # at the start of a line; blank lines are skipped. A malformed line is reported on stderr and skipped.
 # Globs are shell patterns that match the repo-relative path; `*` spans `/`. They can't contain spaces (use `?`).
 # A backslash makes the next character literal (`\*`, `\?`, `\[`, `\\`).
@@ -56,14 +57,32 @@
 #   //  js jsx ts tsx mjs cjs go rs c h cc cpp hpp java kt swift cs scala dart php (and /* ... */ block lines)
 #   --  sql lua hs
 #
-# Two rules are coded, not written as ban lines, so they only take a level here:
+# Three rules are coded, not written as ban lines, so they only take a level here:
 #   conflict-marker  merge-conflict markers at the start of a line (an opener needs no label; and a bare ======= when
 #                    the file adds a <<<<<<< too)
 #   invisible-char   zero-width, bidi-control and mid-file byte-order-mark characters
+#   doc-size         a doc that has grown to 24576 bytes (24 KiB) or more, measured over the whole file after the change.
+#                    At level `error` a doc that reaches 32768 bytes (32 KiB) is an error and one from 24576 to 32767 a
+#                    warning; at `warn` both are warnings; `off` says nothing. It reports only a change that makes the file
+#                    bigger than before, so trimming a big doc, or rewriting it at the same size, never fails, however big
+#                    it still is; a new file grew from 0, and a renamed one counts as new (the lint runs with --no-renames).
+#                    An AGENTS.md is measured as a chain, the sum of every AGENTS.md from the repo root down to its folder
+#                    (what Codex counts: it stops at 32 KiB in total), so a change to one can put the chain of a deeper,
+#                    unchanged AGENTS.md over (that file is the one reported); text moved from the root to a nested file
+#                    leaves the chain the same size. CLAUDE.md and every other doc are measured alone (`@` imports are not
+#                    followed). One hit per file, on line 1, with the size in bytes and the limit it reached. The sizes
+#                    are git's blobs (the index for `staged`, the head side for `diff`, the file on disk for `hook`, the
+#                    working tree for `check`, which lists every doc of 24 KiB or more); a symlink counts as its own few bytes.
+#                    A `hit` or `miss` line in lint-tests can't name it (a case is one line): that case fails.
 # `./lint.sh rules <path>` shows the effective level of every rule for a path and the file:line that set it.
 
 conflict-marker error
 invisible-char error
+# doc-size: a doc that grows to 24 KiB (24576 bytes) is a warning, one that grows to 32 KiB (32768) an error at the error
+# level. The first is what a session loads whole; the second is where Codex stops reading AGENTS.md files. The last line
+# that applies wins, and a path no line matches is off.
+doc-size warn *.md
+doc-size error AGENTS.md */AGENTS.md CLAUDE.md */CLAUDE.md
 
 skip *.lock package-lock.json *.min.js *.min.css vendor/* node_modules/* *.svg
 
